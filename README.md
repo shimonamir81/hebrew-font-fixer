@@ -1,2 +1,57 @@
-# hebrew-font-fixer
-Outlook add-in: separate font for Hebrew text in new Outlook (applies on Send)
+# Hebrew Font Fixer - Outlook add-in (v1.1, applies on Send)
+
+Brings back classic Outlook's separate font for Hebrew text in new Outlook and Outlook on the web.
+
+| Trigger | What it does |
+|---|---|
+| **Automatically on Send** | Applies the Hebrew font to all Hebrew you wrote. It stops at the quoted reply/forward thread. |
+| Button **Hebrew font: selection** | Same, for the selected text only (use it to preview before sending) |
+| Button **Hebrew font: my text** | Same as on Send, but on demand |
+
+Latin text keeps your normal default font. Each Hebrew run is wrapped in
+`<span lang="he" style="font-family:'David', Arial, sans-serif">`. The font is written into the
+email itself, so recipients see it whatever client they use, as long as they have the font installed.
+
+The send handler **never blocks a message**. If anything fails, it sends the mail unchanged.
+It uses `SendMode="PromptUser"`: if the add-in is unavailable or times out, Outlook sends anyway.
+Everything runs inside Outlook. The hosted files are static code only, and no mail content leaves the client.
+
+## 1. Settings
+Edit `CONFIG` at the top of `commands.js`:
+```js
+hebrewFont: "David",                 // the Hebrew font you want
+hebrewFallback: "Arial, sans-serif", // used by recipients who don't have it
+hebrewSizePt: null,                  // e.g. 12 to also force the Hebrew size
+applyOnSend: true,                   // false = buttons only
+```
+
+## 2. Host the files (any HTTPS static host)
+Upload `commands.html`, `commands.js` and `assets/`. Options, best first for a corporate setup:
+- **Azure Storage static website** in the company tenant (ask IT for a storage account), or Azure Static Web Apps
+- **GitHub Pages**. The code holds no secrets, but the repo is public.
+
+Replace every `https://YOUR-HOST/hebrew-font-fixer` in `manifest.xml` with that URL, and put the
+bare origin in `<AppDomain>`. Optional check: `npx office-addin-manifest validate manifest.xml`
+
+## 3. Install
+**Nothing is installed on the laptop.** The add-in is registered against your Exchange Online mailbox.
+- **Admin deployment (needed for the automatic on-Send part in production).** Microsoft documents that
+  event-based add-ins launch automatically only when an admin deploys them. The admin goes to
+  **Microsoft 365 admin center**, then **Settings**, then **Integrated apps**, then **Upload custom apps**,
+  uploads `manifest.xml`, and assigns it to you (or to a pilot group).
+- **Self-sideload (testing, and the two buttons).** Open https://aka.ms/olksideload, go to **My add-ins**,
+  then **Custom Addins**, then **Add a custom add-in**, then **Add from File**. It can take a while to appear
+  in the new Outlook desktop app. If "Add a custom add-in" is missing, the tenant blocks user sideloading.
+
+## 4. Test checklist (5 minutes, send to yourself)
+1. A new mail with mixed Hebrew and English: Hebrew arrives in the Hebrew font, English in the default font.
+2. A reply on a Hebrew thread: only your new text changes, and the quoted history is untouched.
+3. A mail with an inline image or a signature logo: the image still arrives.
+4. Open the received mail in new Outlook, classic Outlook and your phone.
+
+## Known limitations
+- A Hebrew run starts and ends with a Hebrew letter. Punctuation, spaces and digits *between* Hebrew
+  words get the Hebrew font. Neutral characters at the edges keep the default font.
+- Requires Mailbox requirement set 1.12 (on-send). Very old classic Outlook builds get the add-in without the on-send part.
+- Event-based add-ins don't run on non-standard surfaces such as "RSVP with note".
+- To also cover Arabic, add `\u0600-\u06FF` to `HEB` in `commands.js`.
