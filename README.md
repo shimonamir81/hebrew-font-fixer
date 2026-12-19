@@ -1,4 +1,4 @@
-# Hebrew Font Fixer - Outlook add-in (v1.1, applies on Send)
+# Hebrew Font Fixer - Outlook add-in (v1.2)
 
 Brings back classic Outlook's separate font for Hebrew text in new Outlook and Outlook on the web.
 
@@ -7,6 +7,7 @@ Brings back classic Outlook's separate font for Hebrew text in new Outlook and O
 | **Automatically on Send** | Applies the Hebrew font to all Hebrew you wrote. It stops at the quoted reply/forward thread. |
 | Button **Hebrew font: selection** | Same, for the selected text only (use it to preview before sending) |
 | Button **Hebrew font: my text** | Same as on Send, but on demand |
+| Button **Hebrew font: settings** | Choose the Hebrew font, backup fonts, size and the on-Send switch, with a live preview |
 
 Latin text keeps your normal default font. Each Hebrew run is wrapped in
 `<span lang="he" style="font-family:'David', Arial, sans-serif">`. The font is written into the
@@ -17,13 +18,9 @@ It uses `SendMode="PromptUser"`: if the add-in is unavailable or times out, Outl
 Everything runs inside Outlook. The hosted files are static code only, and no mail content leaves the client.
 
 ## 1. Settings
-Edit `CONFIG` at the top of `commands.js`:
-```js
-hebrewFont: "David",                 // the Hebrew font you want
-hebrewFallback: "Arial, sans-serif", // used by recipients who don't have it
-hebrewSizePt: null,                  // e.g. 12 to also force the Hebrew size
-applyOnSend: true,                   // false = buttons only
-```
+Open any new email and click **Hebrew font: settings**. Settings are saved with your mailbox
+(Outlook roaming settings), so they follow you to every device, and they apply to the buttons and to the on-Send run.
+Default when nothing is saved: **Calibri**, with Arial as the backup font.
 
 ## 2. Host the files (any HTTPS static host)
 Upload `commands.html`, `commands.js` and `assets/`. Options, best first for a corporate setup:

@@ -17,8 +17,10 @@
  */
 
 // ---------------------------------------------------------------- settings
+// Defaults. Values saved from the "Hebrew font: settings" panel (roaming settings,
+// stored with your mailbox) override these at run time.
 var CONFIG = {
-  hebrewFont: "David",                 // font for Hebrew runs - change to taste
+  hebrewFont: "Calibri",               // font for Hebrew runs
   hebrewFallback: "Arial, sans-serif", // used by recipients who don't have hebrewFont
   hebrewSizePt: null,                  // e.g. 12 to also force the size; null = keep current size
   applyOnSend: true,                   // false = disable the automatic run on Send
@@ -36,6 +38,33 @@ var HAS_HEB = new RegExp("[" + HEB + "]");
 var TOKEN_RE = /(<!--[\s\S]*?-->|<[^>]*>)/;
 // Where the quoted thread starts in Outlook replies/forwards.
 var REPLY_MARKER_RE = /\bid\s*=\s*["']?[\w-]*(appendonsend|divRplyFwdMsg|OLK_SRC_BODY_SECTION)|\bclass\s*=\s*["']?OutlookMessageHeader/i;
+
+var SETTINGS_KEY = "hffSettings";
+
+// Keep only characters that are safe inside a CSS font list in a style="" attribute.
+function cleanFontName(v) {
+  return String(v || "").replace(/[^A-Za-z0-9\u00C0-\u024F\u0590-\u05FF _-]/g, "").replace(/\s+/g, " ").trim().slice(0, 64);
+}
+function cleanFontList(v) {
+  return String(v || "").split(",").map(cleanFontName).filter(Boolean).join(", ").slice(0, 120);
+}
+
+/** Merge saved settings (if any) into CONFIG. Safe to call in every runtime. */
+function loadSettings() {
+  try {
+    var rs = Office.context && Office.context.roamingSettings;
+    var saved = rs && rs.get(SETTINGS_KEY);
+    if (!saved) return;
+    if (typeof saved === "string") saved = JSON.parse(saved);
+    var font = cleanFontName(saved.hebrewFont);
+    if (font) CONFIG.hebrewFont = font;
+    var fb = cleanFontList(saved.hebrewFallback);
+    if (fb) CONFIG.hebrewFallback = fb;
+    var size = Number(saved.hebrewSizePt);
+    CONFIG.hebrewSizePt = size >= 6 && size <= 72 ? size : null;
+    if (typeof saved.applyOnSend === "boolean") CONFIG.applyOnSend = saved.applyOnSend;
+  } catch (e) { /* keep defaults */ }
+}
 
 // ---------------------------------------------------------------- core transform
 function fontStack() {
@@ -121,6 +150,7 @@ function ok(r) {
 
 /** Shared by the "my text" button and the on-send handler. done(err, changedCount) */
 function processWholeBody(done) {
+  loadSettings();
   var item = Office.context.mailbox.item;
   item.body.getTypeAsync(function (t) {
     if (!ok(t)) return done(t.error.message, 0);
@@ -138,6 +168,7 @@ function processWholeBody(done) {
 }
 
 function fixSelection(event) {
+  loadSettings();
   var item = Office.context.mailbox.item;
   item.body.getTypeAsync(function (t) {
     if (!ok(t) || t.value !== Office.CoercionType.Html) {
@@ -180,6 +211,7 @@ function fixMyText(event) {
 
 // Runs on Send. It never blocks a message: any problem means "send as is".
 function onMessageSendHandler(event) {
+  loadSettings();
   if (!CONFIG.applyOnSend) return event.completed({ allowEvent: true });
   try {
     processWholeBody(function () {
@@ -194,11 +226,13 @@ function onMessageSendHandler(event) {
 // Must run at top level: Office.onReady doesn't fire in event-based runtimes.
 if (typeof Office !== "undefined") {
   if (Office.onReady) Office.onReady(function () {});
-  if (Office.actions && Office.actions.associate) {
-    Office.actions.associate("fixSelection", fixSelection);
-    Office.actions.associate("fixMyText", fixMyText);
-    Office.actions.associate("onMessageSendHandler", onMessageSendHandler);
-  }
+  try {
+    if (Office.actions && Office.actions.associate) {
+      Office.actions.associate("fixSelection", fixSelection);
+      Office.actions.associate("fixMyText", fixMyText);
+      Office.actions.associate("onMessageSendHandler", onMessageSendHandler);
+    }
+  } catch (e) { /* not available in the settings task pane - harmless */ }
 }
 if (typeof window !== "undefined") {
   window.fixSelection = fixSelection;
@@ -206,5 +240,5 @@ if (typeof window !== "undefined") {
   window.onMessageSendHandler = onMessageSendHandler;
 }
 if (typeof module !== "undefined" && module.exports) {
-  module.exports = { transformHtml: transformHtml, CONFIG: CONFIG };
+  module.exports = { transformHtml: transformHtml, CONFIG: CONFIG, loadSettings: loadSettings, cleanFontName: cleanFontName, cleanFontList: cleanFontList };
 }

@@ -1,0 +1,112 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Hebrew font settings</title>
+  <script type="text/javascript" src="https://appsforoffice.microsoft.com/lib/1/hosted/office.js"></script>
+  <script type="text/javascript" src="commands.js"></script>
+  <style>
+    body { font-family: "Segoe UI", Arial, sans-serif; font-size: 14px; margin: 16px; color: #242424; }
+    h1 { font-size: 18px; margin: 0 0 4px; }
+    p.sub { margin: 0 0 16px; color: #616161; font-size: 12px; }
+    label { display: block; font-weight: 600; margin: 14px 0 4px; }
+    select, input[type=text], input[type=number] { width: 100%; box-sizing: border-box; padding: 6px 8px;
+      border: 1px solid #c7c7c7; border-radius: 4px; font: inherit; }
+    .row { display: flex; align-items: center; gap: 8px; margin-top: 14px; }
+    .hint { font-size: 12px; color: #616161; margin-top: 3px; }
+    #preview { margin-top: 6px; padding: 10px; border: 1px dashed #c7c7c7; border-radius: 4px; font-size: 15px; line-height: 1.5; }
+    button { margin-top: 18px; padding: 8px 18px; border: 0; border-radius: 4px; background: #0f6cbd; color: #fff; font: inherit; cursor: pointer; }
+    button:disabled { background: #a0a0a0; }
+    #status { margin-top: 10px; font-size: 13px; min-height: 1.2em; }
+    .ok { color: #107c10; } .err { color: #c50f1f; }
+  </style>
+</head>
+<body>
+  <h1>Hebrew font settings</h1>
+  <p class="sub">Saved with your mailbox, so they follow you to every device. Used by the buttons and by the automatic run on Send.</p>
+
+  <label for="font">Hebrew font</label>
+  <select id="font">
+    <option>Calibri</option>
+    <option>Arial</option>
+    <option>David</option>
+    <option>Segoe UI</option>
+    <option>Tahoma</option>
+    <option>Times New Roman</option>
+    <option>Miriam</option>
+    <option>Narkisim</option>
+    <option>Gisha</option>
+    <option>Frank Ruehl CLM</option>
+    <option value="__custom">Other (type a name)...</option>
+  </select>
+  <input type="text" id="customFont" placeholder="Exact font name, e.g. Rubik" style="display:none; margin-top:6px" />
+
+  <label for="fallback">Backup fonts (for recipients without it)</label>
+  <input type="text" id="fallback" />
+  <div class="hint">Comma-separated, e.g. Arial, sans-serif</div>
+
+  <label for="size">Hebrew size in pt (optional)</label>
+  <input type="number" id="size" min="6" max="72" step="0.5" placeholder="Leave empty to keep the current size" />
+
+  <div class="row">
+    <input type="checkbox" id="onSend" />
+    <label for="onSend" style="margin:0; font-weight:400">Apply automatically when I click Send</label>
+  </div>
+
+  <label>Preview</label>
+  <div id="preview"><span id="pvHe" lang="he" dir="rtl">שלום לכולם, הדוח הרבעוני מצורף.</span> Hello team, the quarterly report is attached.</div>
+
+  <button id="save">Save</button>
+  <div id="status"></div>
+
+  <script>
+    var KNOWN = ["Calibri","Arial","David","Segoe UI","Tahoma","Times New Roman","Miriam","Narkisim","Gisha","Frank Ruehl CLM"];
+    function $(id) { return document.getElementById(id); }
+    function chosenFont() {
+      return $("font").value === "__custom" ? cleanFontName($("customFont").value) : $("font").value;
+    }
+    function refresh() {
+      $("customFont").style.display = $("font").value === "__custom" ? "block" : "none";
+      var f = chosenFont() || CONFIG.hebrewFont;
+      var fb = cleanFontList($("fallback").value) || "sans-serif";
+      $("pvHe").style.fontFamily = "'" + f + "', " + fb;
+      var sz = Number($("size").value);
+      $("pvHe").style.fontSize = sz >= 6 && sz <= 72 ? sz + "pt" : "";
+    }
+    function status(msg, cls) { $("status").textContent = msg; $("status").className = cls || ""; }
+
+    Office.onReady(function () {
+      loadSettings(); // fills CONFIG from saved settings (commands.js)
+      if (KNOWN.indexOf(CONFIG.hebrewFont) >= 0) { $("font").value = CONFIG.hebrewFont; }
+      else { $("font").value = "__custom"; $("customFont").value = CONFIG.hebrewFont; }
+      $("fallback").value = CONFIG.hebrewFallback;
+      $("size").value = CONFIG.hebrewSizePt || "";
+      $("onSend").checked = CONFIG.applyOnSend !== false;
+      ["font","customFont","fallback","size"].forEach(function (id) { $(id).addEventListener("input", refresh); });
+      $("font").addEventListener("change", refresh);
+      refresh();
+
+      $("save").addEventListener("click", function () {
+        var font = chosenFont();
+        if (!font) { status("Type a font name first.", "err"); return; }
+        var sz = Number($("size").value);
+        var data = {
+          hebrewFont: font,
+          hebrewFallback: cleanFontList($("fallback").value) || "Arial, sans-serif",
+          hebrewSizePt: sz >= 6 && sz <= 72 ? sz : null,
+          applyOnSend: $("onSend").checked
+        };
+        $("save").disabled = true;
+        status("Saving...");
+        Office.context.roamingSettings.set(SETTINGS_KEY, data);
+        Office.context.roamingSettings.saveAsync(function (r) {
+          $("save").disabled = false;
+          if (r.status === Office.AsyncResultStatus.Succeeded) status("Saved. Hebrew font: " + font + ".", "ok");
+          else status("Could not save: " + r.error.message, "err");
+        });
+      });
+    });
+  </script>
+</body>
+</html>
