@@ -1,9 +1,10 @@
-# Hebrew Font Fixer - Outlook add-in (v1.2)
+# Hebrew Font Fixer - Outlook add-in (v1.3)
 
 Brings back classic Outlook's separate font for Hebrew text in new Outlook and Outlook on the web.
 
 | Trigger | What it does |
 |---|---|
+| **Automatically when a draft opens** | Adds the Hebrew font as a fallback right after your English font in the draft's font list, so Hebrew shows in it while you type (when the English font has no Hebrew letters, e.g. Aptos) |
 | **Automatically on Send** | Applies the Hebrew font to all Hebrew you wrote. It stops at the quoted reply/forward thread. |
 | Button **Hebrew font: selection** | Same, for the selected text only (use it to preview before sending) |
 | Button **Hebrew font: my text** | Same as on Send, but on demand |

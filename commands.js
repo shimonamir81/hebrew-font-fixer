@@ -24,6 +24,7 @@ var CONFIG = {
   hebrewFallback: "Arial, sans-serif", // used by recipients who don't have hebrewFont
   hebrewSizePt: null,                  // e.g. 12 to also force the size; null = keep current size
   applyOnSend: true,                   // false = disable the automatic run on Send
+  showWhileTyping: true,               // add the Hebrew font as fallback in the email's font list when a draft opens
   notificationIcon: "Icon.16"          // resid from the manifest
 };
 
@@ -63,6 +64,7 @@ function loadSettings() {
     var size = Number(saved.hebrewSizePt);
     CONFIG.hebrewSizePt = size >= 6 && size <= 72 ? size : null;
     if (typeof saved.applyOnSend === "boolean") CONFIG.applyOnSend = saved.applyOnSend;
+    if (typeof saved.showWhileTyping === "boolean") CONFIG.showWhileTyping = saved.showWhileTyping;
   } catch (e) { /* keep defaults */ }
 }
 
@@ -131,6 +133,45 @@ function transformHtml(html, stopAtReply) {
   return { html: parts.join(""), changed: changed };
 }
 
+/**
+ * Fallback definition: in every inline font-family list (above the quoted thread) insert the
+ * Hebrew font right after the first font, e.g. "Aptos, Calibri, ..." -> "Aptos, 'Calibri', ...".
+ * English keeps the first font; Hebrew characters, which a Latin-only font can't draw,
+ * fall through to the Hebrew font - on your screen while typing and in browser-based clients.
+ * Returns { html, changed }.
+ */
+function addHebrewFallback(html, stopAtReply) {
+  var parts = html.split(TOKEN_RE);
+  var target = CONFIG.hebrewFont.toLowerCase();
+  var stopped = false, rawUntil = null, changed = 0;
+  for (var i = 1; i < parts.length; i += 2) {
+    var p = parts[i];
+    if (!p || p.charAt(1) === "!" || p.charAt(1) === "/") {
+      if (rawUntil && p && p.toLowerCase().indexOf("</" + rawUntil) === 0) rawUntil = null;
+      continue;
+    }
+    if (rawUntil) continue;
+    var raw = /^<(head|style|script|title|textarea)\b/i.exec(p);
+    if (raw && !/\/>$/.test(p)) { rawUntil = raw[1].toLowerCase(); continue; }
+    if (stopAtReply && !stopped && REPLY_MARKER_RE.test(p)) stopped = true;
+    if (stopped) break;
+    parts[i] = p.replace(/(\bstyle\s*=\s*)(["'])([\s\S]*?)\2/i, function (all, pre, q, val) {
+      // &quot; contains ";" - park it as \u0001 so it doesn't end the declaration early.
+      var nv = val.replace(/&quot;/g, "\u0001").replace(/(font-family\s*:\s*)([^;]+)/i, function (d, label, list) {
+        var fams = list.split(",");
+        var names = fams.map(function (f) { return f.replace(/[\u0001"']/g, "").trim().toLowerCase(); });
+        if (names.indexOf(target) >= 0) return d;          // already in the list
+        var quoted = q === '"' ? "'" + CONFIG.hebrewFont + "'" : "&quot;" + CONFIG.hebrewFont + "&quot;";
+        fams.splice(1, 0, " " + quoted);
+        changed++;
+        return label + fams.join(",");
+      }).replace(/\u0001/g, "&quot;");
+      return pre + q + nv + q;
+    });
+  }
+  return { html: parts.join(""), changed: changed };
+}
+
 // ---------------------------------------------------------------- Outlook plumbing
 function notify(text, isError) {
   var msg = isError
@@ -158,7 +199,11 @@ function processWholeBody(done) {
     item.body.getAsync(Office.CoercionType.Html, function (g) {
       if (!ok(g)) return done(g.error.message, 0);
       var out;
-      try { out = transformHtml(g.value, true); } catch (e) { return done(String(e), 0); }
+      try {
+        out = transformHtml(g.value, true);
+        var fb = addHebrewFallback(out.html, true);
+        out = { html: fb.html, changed: out.changed + fb.changed };
+      } catch (e) { return done(String(e), 0); }
       if (!out.changed) return done(null, 0);
       item.body.setAsync(out.html, { coercionType: Office.CoercionType.Html }, function (s) {
         done(ok(s) ? null : s.error.message, ok(s) ? out.changed : 0);
@@ -222,6 +267,30 @@ function onMessageSendHandler(event) {
   }
 }
 
+// Runs when a new email, reply or forward opens: adds the Hebrew font as fallback to the
+// draft's font list so Hebrew shows in it while you type. Never blocks anything.
+function onNewComposeHandler(event) {
+  loadSettings();
+  if (!CONFIG.showWhileTyping) return event.completed();
+  try {
+    var item = Office.context.mailbox.item;
+    item.body.getTypeAsync(function (t) {
+      if (!ok(t) || t.value !== Office.CoercionType.Html) return event.completed();
+      item.body.getAsync(Office.CoercionType.Html, function (g) {
+        if (!ok(g)) return event.completed();
+        var out;
+        try { out = addHebrewFallback(g.value, true); } catch (e) { return event.completed(); }
+        if (!out.changed) return event.completed();
+        item.body.setAsync(out.html, { coercionType: Office.CoercionType.Html }, function () {
+          event.completed();
+        });
+      });
+    });
+  } catch (e) {
+    event.completed();
+  }
+}
+
 // ---------------------------------------------------------------- registration
 // Must run at top level: Office.onReady doesn't fire in event-based runtimes.
 if (typeof Office !== "undefined") {
@@ -231,6 +300,7 @@ if (typeof Office !== "undefined") {
       Office.actions.associate("fixSelection", fixSelection);
       Office.actions.associate("fixMyText", fixMyText);
       Office.actions.associate("onMessageSendHandler", onMessageSendHandler);
+      Office.actions.associate("onNewComposeHandler", onNewComposeHandler);
     }
   } catch (e) { /* not available in the settings task pane - harmless */ }
 }
@@ -238,7 +308,8 @@ if (typeof window !== "undefined") {
   window.fixSelection = fixSelection;
   window.fixMyText = fixMyText;
   window.onMessageSendHandler = onMessageSendHandler;
+  window.onNewComposeHandler = onNewComposeHandler;
 }
 if (typeof module !== "undefined" && module.exports) {
-  module.exports = { transformHtml: transformHtml, CONFIG: CONFIG, loadSettings: loadSettings, cleanFontName: cleanFontName, cleanFontList: cleanFontList };
+  module.exports = { transformHtml: transformHtml, addHebrewFallback: addHebrewFallback, CONFIG: CONFIG, loadSettings: loadSettings, cleanFontName: cleanFontName, cleanFontList: cleanFontList };
 }

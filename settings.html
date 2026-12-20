@@ -54,6 +54,12 @@
     <label for="onSend" style="margin:0; font-weight:400">Apply automatically when I click Send</label>
   </div>
 
+  <div class="row">
+    <input type="checkbox" id="typing" />
+    <label for="typing" style="margin:0; font-weight:400">Show the Hebrew font while I type (new emails and replies)</label>
+  </div>
+  <div class="hint">Adds the Hebrew font as a fallback after your English font in each new draft. Works when your English font has no Hebrew letters (e.g. Aptos).</div>
+
   <label>Preview</label>
   <div id="preview"><span id="pvHe" lang="he" dir="rtl">שלום לכולם, הדוח הרבעוני מצורף.</span> Hello team, the quarterly report is attached.</div>
 
@@ -83,6 +89,7 @@
       $("fallback").value = CONFIG.hebrewFallback;
       $("size").value = CONFIG.hebrewSizePt || "";
       $("onSend").checked = CONFIG.applyOnSend !== false;
+      $("typing").checked = CONFIG.showWhileTyping !== false;
       ["font","customFont","fallback","size"].forEach(function (id) { $(id).addEventListener("input", refresh); });
       $("font").addEventListener("change", refresh);
       refresh();
@@ -95,7 +102,8 @@
           hebrewFont: font,
           hebrewFallback: cleanFontList($("fallback").value) || "Arial, sans-serif",
           hebrewSizePt: sz >= 6 && sz <= 72 ? sz : null,
-          applyOnSend: $("onSend").checked
+          applyOnSend: $("onSend").checked,
+          showWhileTyping: $("typing").checked
         };
         $("save").disabled = true;
         status("Saving...");
