@@ -16,7 +16,7 @@
  * Runs entirely inside Outlook. No mail content is sent anywhere.
  */
 
-var CODE_VERSION = "1.5";
+var CODE_VERSION = "1.6";
 
 // ---------------------------------------------------------------- settings
 // Defaults. Values saved from the "Hebrew font: settings" panel (roaming settings,
@@ -189,6 +189,33 @@ function isEssentiallyEmpty(html) {
                  .replace(/\s+/g, "");
   return text.length === 0;
 }
+// Split out Outlook's signature block (<div id="Signature">, also x_Signature) with balanced divs.
+// Returns { before, sig, after } or null.
+var SIG_OPEN_RE = /<div\b[^>]*\bid\s*=\s*["']?[\w-]*Signature["'\s>][^>]*>|<div\b[^>]*\bid\s*=\s*["']?[\w-]*Signature>/i;
+function splitSignature(html) {
+  var m = SIG_OPEN_RE.exec(html);
+  if (!m) return null;
+  var start = m.index, depth = 0, re = /<\/?div\b[^>]*>/gi, t;
+  re.lastIndex = start;
+  while ((t = re.exec(html))) {
+    if (t[0].charAt(1) === "/") depth--; else depth++;
+    if (depth === 0) {
+      var end = t.index + t[0].length;
+      return { before: html.slice(0, start), sig: html.slice(start, end), after: html.slice(end) };
+    }
+  }
+  return null;
+}
+// Text after the reply/forward marker (empty in conversation view, the thread otherwise).
+function tailAfterMarker(html) {
+  var parts = html.split(TOKEN_RE), acc = "", on = false;
+  for (var i = 0; i < parts.length; i++) {
+    if (!on && i % 2 === 1 && REPLY_MARKER_RE.test(parts[i])) on = true;
+    if (on) acc += parts[i];
+  }
+  return acc;
+}
+
 // Only the current reply in conversation view (new Outlook / web); ignored by classic Outlook.
 function bodyOpts(extra) {
   var o = extra || {};
@@ -314,15 +341,32 @@ function onNewComposeHandler(event) {
         var opts = scoped ? bodyOpts() : {};
         item.body.getAsync(Office.CoercionType.Html, opts, function (g) {
           if (!ok(g)) return event.completed();
-          // Only an empty draft is rewritten: a rewrite moves the cursor to the end of what was
-          // written, which would jump past a signature or a quoted thread, and could break pictures.
-          // A reply in individual-message view returns the whole thread here, so it is skipped.
-          if (!isEssentiallyEmpty(g.value)) return event.completed();
+          var html = g.value;
+          var setOpts = scoped ? bodyOpts({ coercionType: Office.CoercionType.Html }) : { coercionType: Office.CoercionType.Html };
+          // Never rewrite pictures, and never rewrite a quoted thread (individual-message view).
+          if (hasImage(html) || !isEssentiallyEmpty(tailAfterMarker(html))) return event.completed();
           var out;
-          try { out = addHebrewFallback(g.value, true); } catch (e) { return event.completed(); }
+          // Case 1: empty draft. A rewrite leaves the cursor at its end, which is where you type.
+          if (isEssentiallyEmpty(html)) {
+            try { out = addHebrewFallback(html, true); } catch (e) { return event.completed(); }
+            if (!out.changed) return event.completed();
+            return item.body.setAsync(out.html, setOpts, function () { event.completed(); });
+          }
+          // Case 2: empty line + text signature. Rewrite without the signature (cursor stays on the
+          // empty line), then put the signature back with Outlook's own signature API.
+          var parts = splitSignature(html);
+          if (!parts || !item.body.setSignatureAsync) return event.completed();
+          var rest = parts.before + parts.after;
+          if (!isEssentiallyEmpty(rest)) return event.completed();          // you already typed something
+          try { out = addHebrewFallback(rest, true); } catch (e) { return event.completed(); }
           if (!out.changed) return event.completed();
-          item.body.setAsync(out.html, scoped ? bodyOpts({ coercionType: Office.CoercionType.Html }) : { coercionType: Office.CoercionType.Html }, function () {
-            event.completed();
+          item.body.setAsync(out.html, setOpts, function (w) {
+            if (!ok(w)) return event.completed();
+            item.body.setSignatureAsync(parts.sig, { coercionType: Office.CoercionType.Html }, function (sg) {
+              if (ok(sg)) return event.completed();
+              // Signature could not be restored: put the original reply back exactly.
+              item.body.setAsync(html, setOpts, function () { event.completed(); });
+            });
           });
         });
       });
@@ -364,5 +408,5 @@ if (typeof window !== "undefined") {
   window.onNewComposeHandler = onNewComposeHandler;
 }
 if (typeof module !== "undefined" && module.exports) {
-  module.exports = { CODE_VERSION: CODE_VERSION, hasImage: hasImage, isEssentiallyEmpty: isEssentiallyEmpty, transformHtml: transformHtml, addHebrewFallback: addHebrewFallback, CONFIG: CONFIG, loadSettings: loadSettings, cleanFontName: cleanFontName, cleanFontList: cleanFontList };
+  module.exports = { splitSignature: splitSignature, tailAfterMarker: tailAfterMarker, CODE_VERSION: CODE_VERSION, hasImage: hasImage, isEssentiallyEmpty: isEssentiallyEmpty, transformHtml: transformHtml, addHebrewFallback: addHebrewFallback, CONFIG: CONFIG, loadSettings: loadSettings, cleanFontName: cleanFontName, cleanFontList: cleanFontList };
 }
