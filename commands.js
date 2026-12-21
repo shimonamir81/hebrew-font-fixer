@@ -16,7 +16,7 @@
  * Runs entirely inside Outlook. No mail content is sent anywhere.
  */
 
-var CODE_VERSION = "1.4";
+var CODE_VERSION = "1.5";
 
 // ---------------------------------------------------------------- settings
 // Defaults. Values saved from the "Hebrew font: settings" panel (roaming settings,
@@ -306,31 +306,38 @@ function onNewComposeHandler(event) {
   if (!CONFIG.showWhileTyping) return event.completed();
   try {
     var item = Office.context.mailbox.item;
-    var run = function () {
+    // scoped = true: read and write only the current reply (bodyMode HostConfig). In conversation
+    // view Outlook then returns just the empty reply box, without the quoted thread.
+    var run = function (scoped) {
       item.body.getTypeAsync(function (t) {
         if (!ok(t) || t.value !== Office.CoercionType.Html) return event.completed();
-        item.body.getAsync(Office.CoercionType.Html, function (g) {
+        var opts = scoped ? bodyOpts() : {};
+        item.body.getAsync(Office.CoercionType.Html, opts, function (g) {
           if (!ok(g)) return event.completed();
-          // Only an empty new email: a rewrite moves the cursor to the end of the body,
-          // which would jump past a signature or a quoted thread, and could break pictures.
+          // Only an empty draft is rewritten: a rewrite moves the cursor to the end of what was
+          // written, which would jump past a signature or a quoted thread, and could break pictures.
+          // A reply in individual-message view returns the whole thread here, so it is skipped.
           if (!isEssentiallyEmpty(g.value)) return event.completed();
           var out;
           try { out = addHebrewFallback(g.value, true); } catch (e) { return event.completed(); }
           if (!out.changed) return event.completed();
-          item.body.setAsync(out.html, { coercionType: Office.CoercionType.Html }, function () {
+          item.body.setAsync(out.html, scoped ? bodyOpts({ coercionType: Office.CoercionType.Html }) : { coercionType: Office.CoercionType.Html }, function () {
             event.completed();
           });
         });
       });
     };
-    // Replies and forwards are never touched when they open.
+    var canScope = !!(Office.MailboxEnums && Office.MailboxEnums.BodyMode);
     if (item.getComposeTypeAsync) {
       item.getComposeTypeAsync(function (c) {
-        if (ok(c) && c.value && c.value.composeType && c.value.composeType !== "newMail") return event.completed();
-        run();
+        var type = ok(c) && c.value && c.value.composeType;
+        if (!type || type === "newMail") return run(false);
+        // Replies: only where Outlook can scope to the current reply (new Outlook / web).
+        if ((type === "reply" || type === "replyAll") && canScope) return run(true);
+        event.completed();                       // forwards, classic Outlook: leave alone
       });
     } else {
-      run();
+      run(false);
     }
   } catch (e) {
     event.completed();
