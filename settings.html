@@ -143,7 +143,7 @@
         };
         $("save").disabled = true;
         status("Saving...");
-        Office.context.roamingSettings.set(SETTINGS_KEY, data);
+        Office.context.roamingSettings.set(SETTINGS_NAME, data);
         Office.context.roamingSettings.saveAsync(function (r) {
           $("save").disabled = false;
           if (r.status === Office.AsyncResultStatus.Succeeded) status("Saved. Hebrew font: " + font + ".", "ok");

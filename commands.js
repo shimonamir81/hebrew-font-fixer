@@ -16,7 +16,7 @@
  * Runs entirely inside Outlook. No mail content is sent anywhere.
  */
 
-var CODE_VERSION = "1.7";
+var CODE_VERSION = "1.8";
 
 // ---------------------------------------------------------------- settings
 // Defaults. Values saved from the "Hebrew font: settings" panel (roaming settings,
@@ -38,11 +38,11 @@ var RUN_SRC = "[" + HEB + "](?:(?:[" + HEB + "]|" + NEUTRAL + ")*[" + HEB + "])?
 var HAS_HEB = new RegExp("[" + HEB + "]");
 
 // Tags/comments vs text. The capture group keeps the tags in split() output (odd indexes).
-var TOKEN_RE = /(<!--[\s\S]*?-->|<[^>]*>)/;
+var TAG_SPLIT_RE = /(<!--[\s\S]*?-->|<[^>]*>)/;
 // Where the quoted thread starts in Outlook replies/forwards.
 var REPLY_MARKER_RE = /\bid\s*=\s*["']?[\w-]*(appendonsend|divRplyFwdMsg|OLK_SRC_BODY_SECTION)|\bclass\s*=\s*["']?OutlookMessageHeader/i;
 
-var SETTINGS_KEY = "hffSettings";
+var SETTINGS_NAME = "hffSettings";
 
 // Keep only characters that are safe inside a CSS font list in a style="" attribute.
 function cleanFontName(v) {
@@ -56,7 +56,7 @@ function cleanFontList(v) {
 function loadSettings() {
   try {
     var rs = Office.context && Office.context.roamingSettings;
-    var saved = rs && rs.get(SETTINGS_KEY);
+    var saved = rs && rs.get(SETTINGS_NAME);
     if (!saved) return;
     if (typeof saved === "string") saved = JSON.parse(saved);
     var font = cleanFontName(saved.hebrewFont);
@@ -95,7 +95,7 @@ function isOurFontSpan(tag) {
  * Returns { html, changed } where changed = number of runs wrapped.
  */
 function transformHtml(html, stopAtReply) {
-  var parts = html.split(TOKEN_RE);
+  var parts = html.split(TAG_SPLIT_RE);
   var runRe = new RegExp(RUN_SRC, "g");
   var rawUntil = null;   // inside <head>, <style>, <script>, <title>: skip text
   var ourDepth = 0;      // >0 while inside a span that already has our Hebrew font
@@ -143,7 +143,7 @@ function transformHtml(html, stopAtReply) {
  * Returns { html, changed }.
  */
 function addHebrewFallback(html, stopAtReply) {
-  var parts = html.split(TOKEN_RE);
+  var parts = html.split(TAG_SPLIT_RE);
   var target = CONFIG.hebrewFont.toLowerCase();
   var stopped = false, rawUntil = null, changed = 0;
   for (var i = 1; i < parts.length; i += 2) {
@@ -243,7 +243,7 @@ function splitSignature(html) {
 }
 // Text after the reply/forward marker (empty in conversation view, the thread otherwise).
 function tailAfterMarker(html) {
-  var parts = html.split(TOKEN_RE), acc = "", on = false;
+  var parts = html.split(TAG_SPLIT_RE), acc = "", on = false;
   for (var i = 0; i < parts.length; i++) {
     if (!on && i % 2 === 1 && REPLY_MARKER_RE.test(parts[i])) on = true;
     if (on) acc += parts[i];
@@ -295,7 +295,7 @@ function diagnoseHtml(html) {
 }
 
 // ---------------------------------------------------------------- Outlook plumbing
-function notify(text, isError) {
+function notify(text, isError, done) {
   var msg = isError
     ? { type: Office.MailboxEnums.ItemNotificationMessageType.ErrorMessage, message: text }
     : {
@@ -304,7 +304,7 @@ function notify(text, isError) {
         icon: CONFIG.notificationIcon,
         persistent: false
       };
-  Office.context.mailbox.item.notificationMessages.replaceAsync("hebrewFontFixer", msg);
+  Office.context.mailbox.item.notificationMessages.replaceAsync("hebrewFontFixer", msg, done || function () {});
 }
 
 function ok(r) {
@@ -415,24 +415,31 @@ function onNewComposeHandler(event) {
           // Never rewrite pictures, and never rewrite a quoted thread (individual-message view).
           if (hasBlockingImage(html) || !isEssentiallyEmpty(tailAfterMarker(html))) return event.completed();
           var out;
+          // v1.8: tell the user the outcome, then finish (the bar must be shown before the runtime closes).
+          var READY = "Hebrew font ready: Hebrew you type now shows in " + CONFIG.hebrewFont + ".";
+          var TYPED = "Hebrew font while typing was skipped because you started typing first. " + CONFIG.hebrewFont + (CONFIG.applyOnSend ? " is still applied when you click Send." : " can be applied with the My text button.");
+          var finish = function (text) {
+            if (!text) return event.completed();
+            try { notify(text, false, function () { event.completed(); }); } catch (e) { event.completed(); }
+          };
           // Case 1: empty draft. A rewrite leaves the cursor at its end, which is where you type.
           if (isEssentiallyEmpty(html)) {
             try { out = addHebrewFallback(html, true); } catch (e) { return event.completed(); }
             if (!out.changed) return event.completed();
-            return item.body.setAsync(out.html, setOpts, function () { event.completed(); });
+            return item.body.setAsync(out.html, setOpts, function (w) { finish(ok(w) ? READY : null); });
           }
-          // Case 2: empty line + text signature. Rewrite without the signature (cursor stays on the
+          // Case 2: empty line + signature. Rewrite without the signature (cursor stays on the
           // empty line), then put the signature back with Outlook's own signature API.
           var parts = splitSignature(html);
+          var rest = parts ? parts.before + parts.after : html;
+          if (!isEssentiallyEmpty(rest)) return finish(TYPED);                // you already typed something
           if (!parts || !item.body.setSignatureAsync) return event.completed();
-          var rest = parts.before + parts.after;
-          if (!isEssentiallyEmpty(rest)) return event.completed();          // you already typed something
           try { out = addHebrewFallback(rest, true); } catch (e) { return event.completed(); }
           if (!out.changed) return event.completed();
           item.body.setAsync(out.html, setOpts, function (w) {
             if (!ok(w)) return event.completed();
             item.body.setSignatureAsync(parts.sig, { coercionType: Office.CoercionType.Html }, function (sg) {
-              if (ok(sg)) return event.completed();
+              if (ok(sg)) return finish(READY);
               // Signature could not be restored: put the original reply back exactly.
               item.body.setAsync(html, setOpts, function () { event.completed(); });
             });
