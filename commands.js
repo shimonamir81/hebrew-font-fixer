@@ -16,6 +16,8 @@
  * Runs entirely inside Outlook. No mail content is sent anywhere.
  */
 
+var CODE_VERSION = "1.4";
+
 // ---------------------------------------------------------------- settings
 // Defaults. Values saved from the "Hebrew font: settings" panel (roaming settings,
 // stored with your mailbox) override these at run time.
@@ -172,6 +174,30 @@ function addHebrewFallback(html, stopAtReply) {
   return { html: parts.join(""), changed: changed };
 }
 
+// ---------------------------------------------------------------- safety guards
+// Rewriting a body that holds pictures can break them (inline cid: images lose their
+// attachment link), so any HTML with an image is never rewritten.
+function hasImage(html) {
+  return /<img\b|<v:imagedata\b|<v:image\b|\bcid:/i.test(html);
+}
+// True when a draft holds no visible text and no images (a fresh new email, no signature yet).
+function isEssentiallyEmpty(html) {
+  if (hasImage(html)) return false;
+  var text = html.replace(/<(head|style|script|title)\b[\s\S]*?<\/\1>/gi, "")
+                 .replace(/<[^>]*>/g, "")
+                 .replace(/&nbsp;|&#160;|&#xa0;|\u00A0|\u200B/gi, "")
+                 .replace(/\s+/g, "");
+  return text.length === 0;
+}
+// Only the current reply in conversation view (new Outlook / web); ignored by classic Outlook.
+function bodyOpts(extra) {
+  var o = extra || {};
+  try {
+    if (Office.MailboxEnums && Office.MailboxEnums.BodyMode) o.bodyMode = Office.MailboxEnums.BodyMode.HostConfig;
+  } catch (e) { /* older clients */ }
+  return o;
+}
+
 // ---------------------------------------------------------------- Outlook plumbing
 function notify(text, isError) {
   var msg = isError
@@ -196,8 +222,9 @@ function processWholeBody(done) {
   item.body.getTypeAsync(function (t) {
     if (!ok(t)) return done(t.error.message, 0);
     if (t.value !== Office.CoercionType.Html) return done("plain", 0);
-    item.body.getAsync(Office.CoercionType.Html, function (g) {
+    item.body.getAsync(Office.CoercionType.Html, bodyOpts(), function (g) {
       if (!ok(g)) return done(g.error.message, 0);
+      if (hasImage(g.value)) return done("images", 0);
       var out;
       try {
         out = transformHtml(g.value, true);
@@ -205,7 +232,7 @@ function processWholeBody(done) {
         out = { html: fb.html, changed: out.changed + fb.changed };
       } catch (e) { return done(String(e), 0); }
       if (!out.changed) return done(null, 0);
-      item.body.setAsync(out.html, { coercionType: Office.CoercionType.Html }, function (s) {
+      item.body.setAsync(out.html, bodyOpts({ coercionType: Office.CoercionType.Html }), function (s) {
         done(ok(s) ? null : s.error.message, ok(s) ? out.changed : 0);
       });
     });
@@ -230,6 +257,10 @@ function fixSelection(event) {
         notify("Select some text in the message body first.", true);
         return event.completed();
       }
+      if (hasImage(data)) {
+        notify("The selection includes a picture. Select only text, so the picture isn't affected.", true);
+        return event.completed();
+      }
       var out = transformHtml(data, false);
       if (!out.changed) {
         notify("No Hebrew text in the selection (or it already uses " + CONFIG.hebrewFont + ").");
@@ -247,6 +278,7 @@ function fixSelection(event) {
 function fixMyText(event) {
   processWholeBody(function (err, n) {
     if (err === "plain") notify("This message is in plain text. Switch it to HTML first.", true);
+    else if (err === "images") notify("Skipped: this email contains pictures, and rewriting it could remove them. Use \"selection\" on the Hebrew text instead.", true);
     else if (err) notify("Could not update the message: " + err, true);
     else if (!n) notify("Nothing to change - no Hebrew in your text, or it already uses " + CONFIG.hebrewFont + ".");
     else notify("Applied " + CONFIG.hebrewFont + " to " + n + " Hebrew run(s). Quoted history untouched.");
@@ -274,18 +306,32 @@ function onNewComposeHandler(event) {
   if (!CONFIG.showWhileTyping) return event.completed();
   try {
     var item = Office.context.mailbox.item;
-    item.body.getTypeAsync(function (t) {
-      if (!ok(t) || t.value !== Office.CoercionType.Html) return event.completed();
-      item.body.getAsync(Office.CoercionType.Html, function (g) {
-        if (!ok(g)) return event.completed();
-        var out;
-        try { out = addHebrewFallback(g.value, true); } catch (e) { return event.completed(); }
-        if (!out.changed) return event.completed();
-        item.body.setAsync(out.html, { coercionType: Office.CoercionType.Html }, function () {
-          event.completed();
+    var run = function () {
+      item.body.getTypeAsync(function (t) {
+        if (!ok(t) || t.value !== Office.CoercionType.Html) return event.completed();
+        item.body.getAsync(Office.CoercionType.Html, function (g) {
+          if (!ok(g)) return event.completed();
+          // Only an empty new email: a rewrite moves the cursor to the end of the body,
+          // which would jump past a signature or a quoted thread, and could break pictures.
+          if (!isEssentiallyEmpty(g.value)) return event.completed();
+          var out;
+          try { out = addHebrewFallback(g.value, true); } catch (e) { return event.completed(); }
+          if (!out.changed) return event.completed();
+          item.body.setAsync(out.html, { coercionType: Office.CoercionType.Html }, function () {
+            event.completed();
+          });
         });
       });
-    });
+    };
+    // Replies and forwards are never touched when they open.
+    if (item.getComposeTypeAsync) {
+      item.getComposeTypeAsync(function (c) {
+        if (ok(c) && c.value && c.value.composeType && c.value.composeType !== "newMail") return event.completed();
+        run();
+      });
+    } else {
+      run();
+    }
   } catch (e) {
     event.completed();
   }
@@ -311,5 +357,5 @@ if (typeof window !== "undefined") {
   window.onNewComposeHandler = onNewComposeHandler;
 }
 if (typeof module !== "undefined" && module.exports) {
-  module.exports = { transformHtml: transformHtml, addHebrewFallback: addHebrewFallback, CONFIG: CONFIG, loadSettings: loadSettings, cleanFontName: cleanFontName, cleanFontList: cleanFontList };
+  module.exports = { CODE_VERSION: CODE_VERSION, hasImage: hasImage, isEssentiallyEmpty: isEssentiallyEmpty, transformHtml: transformHtml, addHebrewFallback: addHebrewFallback, CONFIG: CONFIG, loadSettings: loadSettings, cleanFontName: cleanFontName, cleanFontList: cleanFontList };
 }

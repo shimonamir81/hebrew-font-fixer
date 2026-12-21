@@ -56,15 +56,16 @@
 
   <div class="row">
     <input type="checkbox" id="typing" />
-    <label for="typing" style="margin:0; font-weight:400">Show the Hebrew font while I type (new emails and replies)</label>
+    <label for="typing" style="margin:0; font-weight:400">Show the Hebrew font while I type (new emails)</label>
   </div>
-  <div class="hint">Adds the Hebrew font as a fallback after your English font in each new draft. Works when your English font has no Hebrew letters (e.g. Aptos).</div>
+  <div class="hint">Adds the Hebrew font as a fallback after your English font when a new, empty email opens. Not applied to replies, forwards, or emails that already hold a signature or pictures. Works when your English font has no Hebrew letters (e.g. Aptos).</div>
 
   <label>Preview</label>
   <div id="preview"><span id="pvHe" lang="he" dir="rtl">שלום לכולם, הדוח הרבעוני מצורף.</span> Hello team, the quarterly report is attached.</div>
 
   <button id="save">Save</button>
   <div id="status"></div>
+  <div class="hint" id="ver" style="margin-top:18px"></div>
 
   <script>
     var KNOWN = ["Calibri","Arial","David","Segoe UI","Tahoma","Times New Roman","Miriam","Narkisim","Gisha","Frank Ruehl CLM"];
@@ -84,6 +85,7 @@
 
     Office.onReady(function () {
       loadSettings(); // fills CONFIG from saved settings (commands.js)
+      $("ver").textContent = "Code version " + CODE_VERSION;
       if (KNOWN.indexOf(CONFIG.hebrewFont) >= 0) { $("font").value = CONFIG.hebrewFont; }
       else { $("font").value = "__custom"; $("customFont").value = CONFIG.hebrewFont; }
       $("fallback").value = CONFIG.hebrewFallback;
