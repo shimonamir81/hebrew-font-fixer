@@ -16,7 +16,7 @@
  * Runs entirely inside Outlook. No mail content is sent anywhere.
  */
 
-var CODE_VERSION = "1.6";
+var CODE_VERSION = "1.7";
 
 // ---------------------------------------------------------------- settings
 // Defaults. Values saved from the "Hebrew font: settings" panel (roaming settings,
@@ -175,10 +175,45 @@ function addHebrewFallback(html, stopAtReply) {
 }
 
 // ---------------------------------------------------------------- safety guards
-// Rewriting a body that holds pictures can break them (inline cid: images lose their
-// attachment link), so any HTML with an image is never rewritten.
+// Pictures stored inside the email (inline attachments, src="cid:...") can break when the body is
+// rewritten, so an email holding one is never rewritten. Pictures linked from a web address are
+// only a link in the HTML and survive a rewrite, so they no longer block it (v1.7).
+// Old-style Outlook attachment URLs (Microsoft hosts, or "attachment" in the address) count as stored.
+var MS_HOST_RE = /^https?:\/\/(?:[^\/?#@]*@)?[^\/?#:]*\b(?:office\.net|office\.com|office365\.com|outlook\.com|live\.com|microsoft\.com|sharepoint\.com|onmicrosoft\.com|microsoftonline\.com)(?=[:\/?#]|$)/i;
+function imgSrc(tag) {
+  var s = /\bsrc\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i.exec(tag);
+  return s ? (s[1] || s[2] || s[3] || "").replace(/&amp;/g, "&").trim() : "";
+}
+function hostOf(url) {
+  var m = /^https?:\/\/(?:[^\/?#@]*@)?([^\/?#:]+)/i.exec(url);
+  return m ? m[1].toLowerCase() : "";
+}
+/** List every picture: { kind, host } with kind = linked | stored | data | outlook | other. */
+function imageInfo(html) {
+  var list = [], re = /<img\b[^>]*>/gi, m;
+  while ((m = re.exec(html))) {
+    var src = imgSrc(m[0]), kind;
+    if (/^cid:/i.test(src)) kind = "stored";
+    else if (/^data:/i.test(src)) kind = "data";
+    else if (/^https?:\/\//i.test(src)) kind = MS_HOST_RE.test(src) || /attachment/i.test(src) ? "outlook" : "linked";
+    else kind = "other";
+    list.push({ kind: kind, host: kind === "linked" || kind === "outlook" ? hostOf(src) : "" });
+  }
+  var vml = html.match(/<v:imagedata\b|<v:image\b/gi) || [];
+  for (var i = 0; i < vml.length; i++) list.push({ kind: "other", host: "" });
+  // cid: used outside <img> (e.g. a background picture)
+  if (/\bcid:/i.test(html.replace(/<img\b[^>]*>/gi, ""))) list.push({ kind: "stored", host: "" });
+  return list;
+}
+// Any picture at all (used to decide whether a draft is empty).
 function hasImage(html) {
-  return /<img\b|<v:imagedata\b|<v:image\b|\bcid:/i.test(html);
+  return imageInfo(html).length > 0;
+}
+// A picture that a rewrite could damage: anything except a plain web link.
+function hasBlockingImage(html) {
+  var l = imageInfo(html);
+  for (var i = 0; i < l.length; i++) if (l[i].kind !== "linked") return true;
+  return false;
 }
 // True when a draft holds no visible text and no images (a fresh new email, no signature yet).
 function isEssentiallyEmpty(html) {
@@ -225,6 +260,40 @@ function bodyOpts(extra) {
   return o;
 }
 
+
+// ---------------------------------------------------------------- "Check this email" (settings pane)
+var KIND_TEXT = {
+  linked: "linked from a web address",
+  stored: "stored inside the email",
+  data: "stored inside the email (embedded data)",
+  outlook: "stored inside the email (Outlook attachment link)",
+  other: "stored inside the email (other format)"
+};
+/** Plain-language report on what the add-in sees in a draft. Returns { verdict, ok, lines[] }. */
+function diagnoseHtml(html) {
+  var parts = splitSignature(html);
+  var sigImgs = parts ? imageInfo(parts.sig) : [];
+  var allImgs = imageInfo(html);
+  var lines = [];
+  lines.push("Signature block: " + (parts ? "found" : "not found"));
+  if (!allImgs.length) lines.push("Pictures: none");
+  for (var i = 0; i < allImgs.length; i++) {
+    lines.push("Picture " + (i + 1) + ": " + KIND_TEXT[allImgs[i].kind] + (allImgs[i].host ? " (" + allImgs[i].host + ")" : ""));
+  }
+  if (parts) {
+    var sl = sigImgs.length, sb = 0;
+    for (var j = 0; j < sl; j++) if (sigImgs[j].kind !== "linked") sb++;
+    lines.push("In the signature: " + sl + " picture(s), " + (sl - sb) + " linked, " + sb + " stored");
+  }
+  var blocking = hasBlockingImage(html);
+  var verdict = blocking
+    ? "The add-in skips this email to protect its pictures. Only the Selection button works here."
+    : allImgs.length
+      ? "All pictures are linked, so the add-in processes this email normally."
+      : "No pictures, so the add-in processes this email normally.";
+  return { verdict: verdict, ok: !blocking, lines: lines };
+}
+
 // ---------------------------------------------------------------- Outlook plumbing
 function notify(text, isError) {
   var msg = isError
@@ -251,7 +320,7 @@ function processWholeBody(done) {
     if (t.value !== Office.CoercionType.Html) return done("plain", 0);
     item.body.getAsync(Office.CoercionType.Html, bodyOpts(), function (g) {
       if (!ok(g)) return done(g.error.message, 0);
-      if (hasImage(g.value)) return done("images", 0);
+      if (hasBlockingImage(g.value)) return done("images", 0);
       var out;
       try {
         out = transformHtml(g.value, true);
@@ -284,8 +353,8 @@ function fixSelection(event) {
         notify("Select some text in the message body first.", true);
         return event.completed();
       }
-      if (hasImage(data)) {
-        notify("The selection includes a picture. Select only text, so the picture isn't affected.", true);
+      if (hasBlockingImage(data)) {
+        notify("The selection includes a picture stored in the email. Select only text, so the picture isn't affected.", true);
         return event.completed();
       }
       var out = transformHtml(data, false);
@@ -305,7 +374,7 @@ function fixSelection(event) {
 function fixMyText(event) {
   processWholeBody(function (err, n) {
     if (err === "plain") notify("This message is in plain text. Switch it to HTML first.", true);
-    else if (err === "images") notify("Skipped: this email contains pictures, and rewriting it could remove them. Use \"selection\" on the Hebrew text instead.", true);
+    else if (err === "images") notify("Skipped: this email has pictures stored inside it (e.g. a signature logo or pictures in the thread), and rewriting it could remove them. Use \"Selection\" on the Hebrew text instead.", true);
     else if (err) notify("Could not update the message: " + err, true);
     else if (!n) notify("Nothing to change - no Hebrew in your text, or it already uses " + CONFIG.hebrewFont + ".");
     else notify("Applied " + CONFIG.hebrewFont + " to " + n + " Hebrew run(s). Quoted history untouched.");
@@ -344,7 +413,7 @@ function onNewComposeHandler(event) {
           var html = g.value;
           var setOpts = scoped ? bodyOpts({ coercionType: Office.CoercionType.Html }) : { coercionType: Office.CoercionType.Html };
           // Never rewrite pictures, and never rewrite a quoted thread (individual-message view).
-          if (hasImage(html) || !isEssentiallyEmpty(tailAfterMarker(html))) return event.completed();
+          if (hasBlockingImage(html) || !isEssentiallyEmpty(tailAfterMarker(html))) return event.completed();
           var out;
           // Case 1: empty draft. A rewrite leaves the cursor at its end, which is where you type.
           if (isEssentiallyEmpty(html)) {
@@ -408,5 +477,5 @@ if (typeof window !== "undefined") {
   window.onNewComposeHandler = onNewComposeHandler;
 }
 if (typeof module !== "undefined" && module.exports) {
-  module.exports = { splitSignature: splitSignature, tailAfterMarker: tailAfterMarker, CODE_VERSION: CODE_VERSION, hasImage: hasImage, isEssentiallyEmpty: isEssentiallyEmpty, transformHtml: transformHtml, addHebrewFallback: addHebrewFallback, CONFIG: CONFIG, loadSettings: loadSettings, cleanFontName: cleanFontName, cleanFontList: cleanFontList };
+  module.exports = { imageInfo: imageInfo, hasBlockingImage: hasBlockingImage, diagnoseHtml: diagnoseHtml, splitSignature: splitSignature, tailAfterMarker: tailAfterMarker, CODE_VERSION: CODE_VERSION, hasImage: hasImage, isEssentiallyEmpty: isEssentiallyEmpty, transformHtml: transformHtml, addHebrewFallback: addHebrewFallback, CONFIG: CONFIG, loadSettings: loadSettings, cleanFontName: cleanFontName, cleanFontList: cleanFontList };
 }

@@ -58,13 +58,19 @@
     <input type="checkbox" id="typing" />
     <label for="typing" style="margin:0; font-weight:400">Show the Hebrew font while I type (new emails and replies)</label>
   </div>
-  <div class="hint">Adds the Hebrew font as a fallback after your English font when a new email or a reply opens. Replies need mail grouped by conversation (Settings, Mail, Layout, Message organization). Works with a text signature (the signature is set back in place). Skipped for forwards and for drafts with pictures. Works when your English font has no Hebrew letters (e.g. Aptos).</div>
+  <div class="hint">Adds the Hebrew font as a fallback after your English font when a new email or a reply opens. Replies need mail grouped by conversation (Settings, Mail, Layout, Message organization). Works with a signature (it is set back in place). Skipped for forwards and for drafts with pictures stored inside the email; pictures linked from a web address are fine. Works when your English font has no Hebrew letters (e.g. Aptos).</div>
 
   <label>Preview</label>
   <div id="preview"><span id="pvHe" lang="he" dir="rtl">שלום לכולם, הדוח הרבעוני מצורף.</span> Hello team, the quarterly report is attached.</div>
 
   <button id="save">Save</button>
   <div id="status"></div>
+
+  <h1 style="margin-top:26px; font-size:16px">Check this email</h1>
+  <p class="sub" style="margin-bottom:0">Shows whether the email you're writing has pictures the add-in has to protect, such as a signature logo stored inside the email. Nothing is changed.</p>
+  <button id="check" style="background:#fff; color:#0f6cbd; border:1px solid #0f6cbd">Check this email</button>
+  <div id="checkOut" style="margin-top:10px; font-size:13px; line-height:1.5"></div>
+
   <div class="hint" id="ver" style="margin-top:18px"></div>
 
   <script>
@@ -95,6 +101,34 @@
       ["font","customFont","fallback","size"].forEach(function (id) { $(id).addEventListener("input", refresh); });
       $("font").addEventListener("change", refresh);
       refresh();
+
+      $("check").addEventListener("click", function () {
+        var out = $("checkOut");
+        out.textContent = "Checking...";
+        var item = Office.context.mailbox && Office.context.mailbox.item;
+        if (!item || !item.body || !item.body.getTypeAsync) { out.textContent = "Open this panel from an email you're writing (a new email or a reply)."; return; }
+        function show(head, res, type) {
+          out.textContent = "";
+          var v = document.createElement("div");
+          v.textContent = res.verdict; v.className = res.ok ? "ok" : "err"; v.style.fontWeight = "600";
+          out.appendChild(v);
+          var lines = (type ? ["Email type: " + type] : []).concat(res.lines);
+          lines.forEach(function (t) { var d = document.createElement("div"); d.textContent = t; out.appendChild(d); });
+        }
+        function run(type) {
+          item.body.getTypeAsync(function (t) {
+            if (t.status !== Office.AsyncResultStatus.Succeeded) { out.textContent = "Could not read the email: " + t.error.message; return; }
+            if (t.value !== Office.CoercionType.Html) { out.textContent = "This email is in plain text, so it has no pictures or fonts to check."; return; }
+            item.body.getAsync(Office.CoercionType.Html, bodyOpts(), function (g) {
+              if (g.status !== Office.AsyncResultStatus.Succeeded) { out.textContent = "Could not read the email: " + g.error.message; return; }
+              show(null, diagnoseHtml(g.value), type);
+            });
+          });
+        }
+        if (item.getComposeTypeAsync) item.getComposeTypeAsync(function (c) {
+          run(c.status === Office.AsyncResultStatus.Succeeded && c.value ? c.value.composeType : "");
+        }); else run("");
+      });
 
       $("save").addEventListener("click", function () {
         var font = chosenFont();
