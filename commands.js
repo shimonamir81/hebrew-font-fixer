@@ -16,7 +16,7 @@
  * Runs entirely inside Outlook. No mail content is sent anywhere.
  */
 
-var CODE_VERSION = "1.8";
+var CODE_VERSION = "1.9";
 
 // ---------------------------------------------------------------- settings
 // Defaults. Values saved from the "Hebrew font: settings" panel (roaming settings,
@@ -452,9 +452,9 @@ function onNewComposeHandler(event) {
       item.getComposeTypeAsync(function (c) {
         var type = ok(c) && c.value && c.value.composeType;
         if (!type || type === "newMail") return run(false);
-        // Replies: only where Outlook can scope to the current reply (new Outlook / web).
-        if ((type === "reply" || type === "replyAll") && canScope) return run(true);
-        event.completed();                       // forwards, classic Outlook: leave alone
+        // v1.9: replies and forwards are never touched when they open. Rewriting the reply box at
+        // that point made new Outlook drop the message history from the sent reply.
+        event.completed();
       });
     } else {
       run(false);
