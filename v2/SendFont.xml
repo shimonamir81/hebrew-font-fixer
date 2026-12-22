@@ -5,12 +5,12 @@
            xmlns:bt="http://schemas.microsoft.com/office/officeappbasictypes/1.0"
            xmlns:mailappor="http://schemas.microsoft.com/office/mailappversionoverrides/1.0"
            xsi:type="MailApp">
-  <Id>9360a072-c3b3-4f3d-89c3-1c9ff45e5c89</Id>
-  <Version>2.0.0.0</Version>
+  <Id>1ab4c98f-8fcb-43f3-8538-787db5af923d</Id>
+  <Version>2.2.0.0</Version>
   <ProviderName>Corporate Finance Systems</ProviderName>
   <DefaultLocale>en-US</DefaultLocale>
-  <DisplayName DefaultValue="Send Font"/>
-  <Description DefaultValue="Write in any font. On Send, your own text is changed to the font you chose, and earlier messages stay as they are."/>
+  <DisplayName DefaultValue="Send Font 2.2"/>
+  <Description DefaultValue="Sets your text to the font recipients should see: automatically in new emails when you click Send, or on the text you select."/>
   <IconUrl DefaultValue="https://shimonamir81.github.io/hebrew-font-fixer/assets/icon-64.png"/>
   <HighResolutionIconUrl DefaultValue="https://shimonamir81.github.io/hebrew-font-fixer/assets/icon-128.png"/>
   <SupportUrl DefaultValue="https://shimonamir81.github.io/hebrew-font-fixer/v2/send.html"/>
@@ -57,6 +57,21 @@
               <OfficeTab id="TabDefault">
                 <Group id="sfGroup">
                   <Label resid="Group.Label"/>
+                  <Control xsi:type="Button" id="sfSelection">
+                    <Label resid="SelBtn.Label"/>
+                    <Supertip>
+                      <Title resid="SelBtn.Label"/>
+                      <Description resid="SelBtn.Tip"/>
+                    </Supertip>
+                    <Icon>
+                      <bt:Image size="16" resid="Icon.16"/>
+                      <bt:Image size="32" resid="Icon.32"/>
+                      <bt:Image size="80" resid="Icon.80"/>
+                    </Icon>
+                    <Action xsi:type="ExecuteFunction">
+                      <FunctionName>setFontOnSelection</FunctionName>
+                    </Action>
+                  </Control>
                   <Control xsi:type="Button" id="sfSettings">
                     <Label resid="SetBtn.Label"/>
                     <Supertip>
@@ -98,9 +113,11 @@
         </bt:Urls>
         <bt:ShortStrings>
           <bt:String id="Group.Label" DefaultValue="Send Font"/>
+          <bt:String id="SelBtn.Label" DefaultValue="Set font"/>
           <bt:String id="SetBtn.Label" DefaultValue="Send Font settings"/>
         </bt:ShortStrings>
         <bt:LongStrings>
+          <bt:String id="SelBtn.Tip" DefaultValue="Changes the selected text to the font recipients should see. Nothing else in the email is changed."/>
           <bt:String id="SetBtn.Tip" DefaultValue="Choose the font recipients see, and check what happened with the last email you sent."/>
         </bt:LongStrings>
       </Resources>

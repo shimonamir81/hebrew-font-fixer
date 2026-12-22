@@ -1,13 +1,14 @@
 /*
  * Send Font - Outlook add-in.
- * When you click Send, your own text (above the earlier messages) is set to one font.
- * Rules: nothing runs before Send; the email is written once at most; everything from the first
- * earlier message down is written back exactly as it was read; the result is checked before it goes out.
+ * Two ways to set your text to the font recipients should see:
+ *   1. New emails: automatically when you click Send. Replies and forwards are never touched on Send.
+ *   2. Any email: the "Set font" button changes only the text you selected.
+ * The result is checked afterwards. An email with pictures stored inside it is never written on Send.
  * Runs entirely inside Outlook. No email content is stored or sent anywhere.
  */
-var VERSION = "2.1";
+var VERSION = "2.2";
 var SETTINGS_NAME = "sendFont";
-var CONFIG = { enabled: true, font: "Calibri", skip: [] };
+var CONFIG = { enabled: true, font: "Calibri" };
 var FALLBACK = "Arial, sans-serif";
 
 // Where the earlier messages start (web / new Outlook, Mac and mobile).
@@ -28,14 +29,13 @@ function loadConfig() {
     if (!s) return;
     if (typeof s.enabled === "boolean") CONFIG.enabled = s.enabled;
     if (cleanFont(s.font)) CONFIG.font = cleanFont(s.font);
-    if (s.skip && s.skip.length) CONFIG.skip = s.skip;
     CONFIG.last = s.last;
   } catch (e) { /* defaults */ }
 }
 function storeConfig(done) {
   try {
     var rs = Office.context.roamingSettings;
-    rs.set(SETTINGS_NAME, { enabled: CONFIG.enabled, font: CONFIG.font, skip: CONFIG.skip.slice(-20), last: CONFIG.last });
+    rs.set(SETTINGS_NAME, { enabled: CONFIG.enabled, font: CONFIG.font, last: CONFIG.last });
     rs.saveAsync(function (r) { if (done) done(r); });
   } catch (e) { if (done) done(null); }
 }
@@ -163,7 +163,7 @@ function problem(before, now) {
   var p = picturesOf(before), q = picturesOf(now);
   if (p.length !== q.length) return "pictures";
   for (var i = 0; i < p.length; i++) {
-    if (unsettled(q[i])) return "pictures";
+    if (unsettled(q[i]) && !unsettled(p[i])) return "pictures";
     if (/^cid:/i.test(p[i]) && p[i] !== q[i]) return "pictures";
   }
   return null;
@@ -176,11 +176,10 @@ function whole(o) {                                       // always the whole em
   return o;
 }
 
-/** done(code, info). Codes: changed, same, plain, nomarker, embedded, skipped, readfail, and damaged. */
+/** done(code, info). Codes: changed, same, plain, reply, embedded, unsure, readfail, and damaged. */
 function run(item, done) {
   var HTML = Office.CoercionType.Html;
   var read = function (cb) { item.body.getAsync(HTML, whole({}), function (r) { cb(good(r) ? r.value : null); }); };
-  if (item.conversationId && CONFIG.skip.indexOf(item.conversationId) >= 0) return done("skipped");
   item.body.getTypeAsync(function (t) {
     if (!good(t)) return done("readfail");
     if (t.value !== HTML) return done("plain");
@@ -190,12 +189,12 @@ function run(item, done) {
           if (before === null) return done("readfail");
           var history = textOf(historyOf(before)).length > 0;
           var info = { type: type, pictures: picturesOf(before).length, history: history };
+          if (type !== "newMail" || history) return done("reply", info);
           if (hasEmbedded(before)) return done("embedded", info);
-          if (!history && type !== "newMail") return done("nomarker", info);
           var after = changeFont(before, CONFIG.font);
           if (after === before) return done("same", info);
           // Safety: only fonts above the earlier messages may differ.
-          if (historyOf(after) !== historyOf(before) || textOf(after) !== textOf(before)) return done("nomarker", info);
+          if (historyOf(after) !== historyOf(before) || textOf(after) !== textOf(before)) return done("unsure", info);
           var began = Date.now();
           item.body.setAsync(after, whole({ coercionType: HTML }), function () { check(before, null, began, info); });
         });
@@ -223,8 +222,8 @@ function run(item, done) {
 }
 
 var STOP = {
-  pictures: "Outlook damaged a picture in this thread while the font was being set.",
-  history: "Outlook dropped earlier messages from this thread while the font was being set.",
+  pictures: "Outlook damaged a picture while the font was being set.",
+  history: "Outlook dropped earlier messages while the font was being set.",
   text: "Outlook lost part of this email while the font was being set."
 };
 function onMessageSend(event) {
@@ -238,8 +237,7 @@ function onMessageSend(event) {
       CONFIG.last = { at: new Date().toISOString(), code: code, info: info || {}, font: CONFIG.font, v: VERSION };
       var result = { allowEvent: true };
       if (code === "damaged") {
-        if (item.conversationId) CONFIG.skip.push(item.conversationId);   // the next reply here goes out untouched
-        result = { allowEvent: false, errorMessage: STOP[info.wrong] + " Choose Don't Send, copy your text, discard this draft and reply again. The new reply will be sent without a font change." };
+        result = { allowEvent: false, errorMessage: STOP[info.wrong] + " Choose Don't Send, check the email and put back anything that is missing, then send it again." };
       }
       storeConfig(function () { finish(result); });
       setTimeout(function () { finish(result); }, 1500);
@@ -247,9 +245,45 @@ function onMessageSend(event) {
   } catch (e) { finish({ allowEvent: true }); }
 }
 
+// ---------------------------------------------------------------------------------- "Set font" button
+function setFontOnSelection(event) {
+  var over = false, end = function () { if (!over) { over = true; event.completed(); } };
+  var say = function (text, bad) {                        // Outlook rejects messages over 150 characters
+    var T = Office.MailboxEnums.ItemNotificationMessageType, m = { message: text.slice(0, 150), type: bad ? T.ErrorMessage : T.InformationalMessage };
+    if (!bad) { m.icon = "Icon.16"; m.persistent = false; }
+    try { Office.context.mailbox.item.notificationMessages.replaceAsync("sendFont", m, end); } catch (e) { end(); }
+  };
+  try {
+    loadConfig();
+    var item = Office.context.mailbox.item, HTML = Office.CoercionType.Html;
+    var read = function (cb) { item.body.getAsync(HTML, whole({}), function (r) { cb(good(r) ? r.value : null); }); };
+    item.getSelectedDataAsync(HTML, function (r) {
+      var picked = good(r) && r.value ? r.value.data : "";
+      if (!picked || !textOf(picked) || (r.value.sourceProperty && r.value.sourceProperty !== "body")) return say("Select your text in the email first, then click Set font.", true);
+      if (analyse(picked).end >= 0) return say("Your selection includes earlier messages. Select only your own text.", true);
+      if (hasEmbedded(picked)) return say("Your selection includes a picture. Select only the text around it.", true);
+      var changed = changeFont(picked, CONFIG.font);
+      if (changed === picked) return say("The selected text is already in " + CONFIG.font + ".");
+      if (textOf(changed) !== textOf(picked)) return say("Nothing was changed: the selected text couldn't be processed safely.", true);
+      read(function (before) {
+        item.setSelectedDataAsync(changed, { coercionType: HTML }, function (w) {
+          if (!good(w)) return say("Outlook didn't accept the change: " + (w.error && w.error.message), true);
+          setTimeout(function () {
+            read(function (now) {
+              var wrong = before !== null && now !== null && problem(before, now);
+              if (wrong) return say("Something else in this email changed (" + wrong + "). Press Ctrl+Z to undo, and check it before you send.", true);
+              say("Selected text is now in " + CONFIG.font + ".");
+            });
+          }, 700);
+        });
+      });
+    });
+  } catch (e) { say("Something went wrong, and nothing was changed.", true); }
+}
+
 if (typeof Office !== "undefined") {
   if (Office.onReady) Office.onReady(function () {});
-  try { Office.actions.associate("onMessageSend", onMessageSend); } catch (e) { /* settings pane */ }
+  try { Office.actions.associate("onMessageSend", onMessageSend); Office.actions.associate("setFontOnSelection", setFontOnSelection); } catch (e) { /* settings pane */ }
 }
 if (typeof module !== "undefined" && module.exports) {
   module.exports = { changeFont: changeFont, historyOf: historyOf, textOf: textOf, picturesOf: picturesOf, problem: problem };
