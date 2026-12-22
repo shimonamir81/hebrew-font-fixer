@@ -16,7 +16,7 @@
  * Runs entirely inside Outlook. No mail content is sent anywhere.
  */
 
-var CODE_VERSION = "1.11";
+var CODE_VERSION = "1.12";
 
 // ---------------------------------------------------------------- settings
 // Defaults. Values saved from the "Hebrew font: settings" panel (roaming settings,
@@ -298,6 +298,9 @@ function diagnoseHtml(html) {
 
 // ---------------------------------------------------------------- Outlook plumbing
 function notify(text, isError, done) {
+  // Outlook throws on messages over 150 characters.
+  text = String(text);
+  if (text.length > 150) text = text.slice(0, 147) + "...";
   var msg = isError
     ? { type: Office.MailboxEnums.ItemNotificationMessageType.ErrorMessage, message: text }
     : {
@@ -443,17 +446,18 @@ function fixSelection(event) {
 }
 
 function fixMyText(event) {
+  var ended = false;
+  var end = function () { if (!ended) { ended = true; event.completed(); } };
   processWholeBody(function (err, n) {
-    if (err === "plain") notify("This message is in plain text. Switch it to HTML first.", true);
-    else if (err === "reply") notify("Not available in replies and forwards, to protect the message history. Select your Hebrew text and use \"Selection\" instead.", true);
-    else if (err === "nohistory") notify("Skipped: the earlier messages couldn't be found in this reply, so nothing was changed.", true);
-    else if (err === "restored") notify("Outlook dropped the message history, so your original reply was put back. Nothing was changed.", true);
-    else if (err === "history") notify("The message history may be missing from this reply. Don't send it: discard this draft and reply again.", true);
-    else if (err === "images") notify("Skipped: this email has pictures stored inside it (e.g. a signature logo or pictures in the thread), and rewriting it could remove them. Use \"Selection\" on the Hebrew text instead.", true);
-    else if (err) notify("Could not update the message: " + err, true);
-    else if (!n) notify("Nothing to change - no Hebrew in your text, or it already uses " + CONFIG.hebrewFont + ".");
-    else notify("Applied " + CONFIG.hebrewFont + " to " + n + " Hebrew run(s).");
-    event.completed();
+    if (err === "plain") notify("This message is in plain text. Switch it to HTML first.", true, end);
+    else if (err === "reply") notify("Not available in replies and forwards, to protect the message history. Select your Hebrew text and use \"Selection\" instead.", true, end);
+    else if (err === "nohistory") notify("Skipped: the earlier messages couldn't be found in this reply, so nothing was changed.", true, end);
+    else if (err === "restored") notify("Outlook dropped the message history, so your original reply was put back. Nothing was changed.", true, end);
+    else if (err === "history") notify("The message history may be missing from this reply. Don't send it: discard this draft and reply again.", true, end);
+    else if (err === "images") notify("Skipped: this email or thread has embedded pictures that could be lost. Select your Hebrew text and use \"Selection\" instead.", true, end);
+    else if (err) notify("Could not update the message: " + err, true, end);
+    else if (!n) notify("Nothing to change - no Hebrew in your text, or it already uses " + CONFIG.hebrewFont + ".", false, end);
+    else notify("Applied " + CONFIG.hebrewFont + " to " + n + " Hebrew run(s).", false, end);
   });
 }
 
