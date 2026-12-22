@@ -16,7 +16,7 @@ button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid 
 #last{background:#f5f5f5;border-radius:4px;padding:10px;margin-top:4px}
 </style></head><body>
 <h1>Send Font</h1>
-<p>Write in any font. When you click Send, your own text is changed to the font below. Earlier messages and your signature stay as they are.</p>
+<p>Write in any font. When you click Send, your own text is changed to the font below. Earlier messages and your signature stay as they are. Emails with pictures stored inside them, anywhere in the thread, are sent unchanged.</p>
 <label for="font">Font recipients see</label>
 <select id="font"><option>Calibri</option><option>Arial</option><option>Segoe UI</option><option>Tahoma</option><option>Times New Roman</option><option value="*">Other (type a name)...</option></select>
 <input type="text" id="other" placeholder="Font name" aria-label="Other font name" style="margin-top:6px;display:none">
@@ -36,7 +36,7 @@ button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid 
     same: "Nothing needed changing.",
     plain: "Not changed: plain-text email.",
     nomarker: "Not changed: couldn't tell your text from the earlier messages.",
-    uploading: "Not changed: a picture was still uploading.",
+    embedded: "Not changed: this email has pictures stored inside it, and Outlook can damage them.",
     skipped: "Not changed: Outlook damaged this conversation before, so it is left alone.",
     readfail: "Not changed: Outlook didn't let the add-in read the email.",
     damaged: "Stopped before sending: Outlook damaged the {wrong}."

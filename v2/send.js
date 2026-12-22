@@ -5,7 +5,7 @@
  * earlier message down is written back exactly as it was read; the result is checked before it goes out.
  * Runs entirely inside Outlook. No email content is stored or sent anywhere.
  */
-var VERSION = "2.0";
+var VERSION = "2.1";
 var SETTINGS_NAME = "sendFont";
 var CONFIG = { enabled: true, font: "Calibri", skip: [] };
 var FALLBACK = "Arial, sans-serif";
@@ -144,6 +144,16 @@ function picturesOf(html) {
 // Outlook's picture bug turns "cid:abc" into "cid:Local.ContentId.blob:..." or "blob:https://...".
 function unsettled(src) { return /blob:|Local\.ContentId/i.test(src); }
 
+// A picture kept inside the email (anything but a plain web link). Outlook damages these when an add-in
+// writes the body, so since 2.1 an email that has one is never written.
+function embedded(src) {
+  return !/^https?:\/\//i.test(src) || /attachment/i.test(src) ||
+    /^https?:\/\/[^\/?#]*\b(?:office\.net|office\.com|office365\.com|outlook\.com|live\.com|sharepoint\.com)(?=[:\/?#]|$)/i.test(src);
+}
+function hasEmbedded(html) {
+  return picturesOf(html).some(embedded) || /\bcid:|<v:image/i.test(html.replace(/<img\b(?:[^>"']|"[^"]*"|'[^']*')*>/gi, ""));
+}
+
 /** null when the email Outlook now holds is the one we meant to write; otherwise what went wrong. */
 function problem(before, now) {
   var ha = textOf(historyOf(before)), hb = textOf(historyOf(now));
@@ -166,7 +176,7 @@ function whole(o) {                                       // always the whole em
   return o;
 }
 
-/** done(code, info). Codes: changed, same, plain, nomarker, uploading, skipped, readfail, and damaged. */
+/** done(code, info). Codes: changed, same, plain, nomarker, embedded, skipped, readfail, and damaged. */
 function run(item, done) {
   var HTML = Office.CoercionType.Html;
   var read = function (cb) { item.body.getAsync(HTML, whole({}), function (r) { cb(good(r) ? r.value : null); }); };
@@ -175,17 +185,12 @@ function run(item, done) {
     if (!good(t)) return done("readfail");
     if (t.value !== HTML) return done("plain");
     kind(function (type) {
-      var tries = 0;
       (function start() {
         read(function (before) {
           if (before === null) return done("readfail");
-          var pics = picturesOf(before);
-          if (pics.some(unsettled)) {                     // a picture you just pasted is still uploading
-            if (++tries < 8) return setTimeout(start, 250);
-            return done("uploading", { pictures: pics.length });
-          }
           var history = textOf(historyOf(before)).length > 0;
-          var info = { type: type, pictures: pics.length, history: history };
+          var info = { type: type, pictures: picturesOf(before).length, history: history };
+          if (hasEmbedded(before)) return done("embedded", info);
           if (!history && type !== "newMail") return done("nomarker", info);
           var after = changeFont(before, CONFIG.font);
           if (after === before) return done("same", info);
