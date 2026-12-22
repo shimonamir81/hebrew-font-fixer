@@ -51,8 +51,9 @@
 
   <div class="row">
     <input type="checkbox" id="onSend" />
-    <label for="onSend" style="margin:0; font-weight:400">Apply automatically when I click Send</label>
+    <label for="onSend" style="margin:0; font-weight:400">Apply automatically when I click Send (new emails only)</label>
   </div>
+  <div class="hint">Replies and forwards are sent exactly as you wrote them, to protect the message history. To set the Hebrew font there, select your text and click "Hebrew font: selection".</div>
 
   <div class="row">
     <input type="checkbox" id="typing" />
@@ -121,7 +122,9 @@
             if (t.value !== Office.CoercionType.Html) { out.textContent = "This email is in plain text, so it has no pictures or fonts to check."; return; }
             item.body.getAsync(Office.CoercionType.Html, bodyOpts(), function (g) {
               if (g.status !== Office.AsyncResultStatus.Succeeded) { out.textContent = "Could not read the email: " + g.error.message; return; }
-              show(null, diagnoseHtml(g.value), type);
+              var res = diagnoseHtml(g.value);
+              if (type !== "newMail" || item.inReplyTo) { res.ok = false; res.verdict = "This is a reply or forward, so the add-in doesn't change it on Send. Only the Selection button works here."; }
+              show(null, res, type);
             });
           });
         }

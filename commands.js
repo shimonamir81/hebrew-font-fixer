@@ -16,7 +16,7 @@
  * Runs entirely inside Outlook. No mail content is sent anywhere.
  */
 
-var CODE_VERSION = "1.9";
+var CODE_VERSION = "1.10";
 
 // ---------------------------------------------------------------- settings
 // Defaults. Values saved from the "Hebrew font: settings" panel (roaming settings,
@@ -40,7 +40,7 @@ var HAS_HEB = new RegExp("[" + HEB + "]");
 // Tags/comments vs text. The capture group keeps the tags in split() output (odd indexes).
 var TAG_SPLIT_RE = /(<!--[\s\S]*?-->|<[^>]*>)/;
 // Where the quoted thread starts in Outlook replies/forwards.
-var REPLY_MARKER_RE = /\bid\s*=\s*["']?[\w-]*(appendonsend|divRplyFwdMsg|OLK_SRC_BODY_SECTION)|\bclass\s*=\s*["']?OutlookMessageHeader/i;
+var REPLY_MARKER_RE = /\bid\s*=\s*["']?[\w-]*(appendonsend|divRplyFwdMsg|OLK_SRC_BODY_SECTION|mail-editor-reference-message)|\bclass\s*=\s*["']?OutlookMessageHeader/i;
 
 var SETTINGS_NAME = "hffSettings";
 
@@ -312,14 +312,29 @@ function ok(r) {
 }
 
 /** Shared by the "my text" button and the on-send handler. done(err, changedCount) */
+// v1.10: whole-body rewrites are allowed in brand-new emails only. In replies, new Outlook dropped the
+// message history from the sent email after such a rewrite. Anything uncertain counts as a reply.
+function ifNewMail(item, yes, no) {
+  if (item.inReplyTo || !item.getComposeTypeAsync) return no();
+  item.getComposeTypeAsync(function (c) {
+    if (ok(c) && c.value && c.value.composeType === "newMail") yes(); else no();
+  });
+}
+
 function processWholeBody(done) {
   loadSettings();
   var item = Office.context.mailbox.item;
+  ifNewMail(item, function () { rewriteNewMail(item, done); }, function () { done("reply", 0); });
+}
+
+function rewriteNewMail(item, done) {
   item.body.getTypeAsync(function (t) {
     if (!ok(t)) return done(t.error.message, 0);
     if (t.value !== Office.CoercionType.Html) return done("plain", 0);
-    item.body.getAsync(Office.CoercionType.Html, bodyOpts(), function (g) {
+    item.body.getAsync(Office.CoercionType.Html, {}, function (g) {
       if (!ok(g)) return done(g.error.message, 0);
+      // Second check: a quoted thread in the body means this is a reply or forward after all.
+      if (tailAfterMarker(g.value)) return done("reply", 0);
       if (hasBlockingImage(g.value)) return done("images", 0);
       var out;
       try {
@@ -328,7 +343,7 @@ function processWholeBody(done) {
         out = { html: fb.html, changed: out.changed + fb.changed };
       } catch (e) { return done(String(e), 0); }
       if (!out.changed) return done(null, 0);
-      item.body.setAsync(out.html, bodyOpts({ coercionType: Office.CoercionType.Html }), function (s) {
+      item.body.setAsync(out.html, { coercionType: Office.CoercionType.Html }, function (s) {
         done(ok(s) ? null : s.error.message, ok(s) ? out.changed : 0);
       });
     });
@@ -374,10 +389,11 @@ function fixSelection(event) {
 function fixMyText(event) {
   processWholeBody(function (err, n) {
     if (err === "plain") notify("This message is in plain text. Switch it to HTML first.", true);
+    else if (err === "reply") notify("Not available in replies and forwards, to protect the message history. Select your Hebrew text and use \"Selection\" instead.", true);
     else if (err === "images") notify("Skipped: this email has pictures stored inside it (e.g. a signature logo or pictures in the thread), and rewriting it could remove them. Use \"Selection\" on the Hebrew text instead.", true);
     else if (err) notify("Could not update the message: " + err, true);
     else if (!n) notify("Nothing to change - no Hebrew in your text, or it already uses " + CONFIG.hebrewFont + ".");
-    else notify("Applied " + CONFIG.hebrewFont + " to " + n + " Hebrew run(s). Quoted history untouched.");
+    else notify("Applied " + CONFIG.hebrewFont + " to " + n + " Hebrew run(s).");
     event.completed();
   });
 }
@@ -447,18 +463,8 @@ function onNewComposeHandler(event) {
         });
       });
     };
-    var canScope = !!(Office.MailboxEnums && Office.MailboxEnums.BodyMode);
-    if (item.getComposeTypeAsync) {
-      item.getComposeTypeAsync(function (c) {
-        var type = ok(c) && c.value && c.value.composeType;
-        if (!type || type === "newMail") return run(false);
-        // v1.9: replies and forwards are never touched when they open. Rewriting the reply box at
-        // that point made new Outlook drop the message history from the sent reply.
-        event.completed();
-      });
-    } else {
-      run(false);
-    }
+    // Replies and forwards are never touched when they open (v1.9): it cost them their history.
+    ifNewMail(item, function () { run(false); }, function () { event.completed(); });
   } catch (e) {
     event.completed();
   }
