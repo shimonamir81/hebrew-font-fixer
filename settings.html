@@ -53,7 +53,11 @@
     <input type="checkbox" id="onSend" />
     <label for="onSend" style="margin:0; font-weight:400">Apply automatically when I click Send (new emails only)</label>
   </div>
-  <div class="hint">Replies and forwards are sent exactly as you wrote them, to protect the message history. To set the Hebrew font there, select your text and click "Hebrew font: selection".</div>
+  <div class="row">
+    <input type="checkbox" id="replies" />
+    <label for="replies" style="margin:0; font-weight:400">Also apply in my replies (test)</label>
+  </div>
+  <div class="hint">Changes only your own text, above the earlier messages. Works on Send if the option above is on, and with the "my text" button. A reply is left alone if the earlier messages can't be found or the thread has pictures stored inside it. Forwards are never changed.</div>
 
   <div class="row">
     <input type="checkbox" id="typing" />
@@ -98,6 +102,7 @@
       $("fallback").value = CONFIG.hebrewFallback;
       $("size").value = CONFIG.hebrewSizePt || "";
       $("onSend").checked = CONFIG.applyOnSend !== false;
+      $("replies").checked = CONFIG.applyInReplies === true;
       $("typing").checked = CONFIG.showWhileTyping !== false;
       ["font","customFont","fallback","size"].forEach(function (id) { $(id).addEventListener("input", refresh); });
       $("font").addEventListener("change", refresh);
@@ -120,10 +125,16 @@
           item.body.getTypeAsync(function (t) {
             if (t.status !== Office.AsyncResultStatus.Succeeded) { out.textContent = "Could not read the email: " + t.error.message; return; }
             if (t.value !== Office.CoercionType.Html) { out.textContent = "This email is in plain text, so it has no pictures or fonts to check."; return; }
-            item.body.getAsync(Office.CoercionType.Html, bodyOpts(), function (g) {
+            item.body.getAsync(Office.CoercionType.Html, {}, function (g) {
               if (g.status !== Office.AsyncResultStatus.Succeeded) { out.textContent = "Could not read the email: " + g.error.message; return; }
               var res = diagnoseHtml(g.value);
-              if (type !== "newMail" || item.inReplyTo) { res.ok = false; res.verdict = "This is a reply or forward, so the add-in doesn't change it on Send. Only the Selection button works here."; }
+              loadSettings();
+              if (type !== "newMail" || item.inReplyTo) {
+                var hist = visibleText(tailAfterMarker(g.value)).length > 0;
+                res.lines.push("Earlier messages: " + (hist ? "found" : "not found"));
+                if (!CONFIG.applyInReplies || !/^reply/.test(type)) { res.ok = false; res.verdict = "This is a reply or forward, so the add-in doesn't change it on Send. Only the Selection button works here."; }
+                else if (!hist) { res.ok = false; res.verdict = "The add-in leaves this reply alone, because it can't find the earlier messages."; }
+              }
               show(null, res, type);
             });
           });
@@ -142,6 +153,7 @@
           hebrewFallback: cleanFontList($("fallback").value) || "Arial, sans-serif",
           hebrewSizePt: sz >= 6 && sz <= 72 ? sz : null,
           applyOnSend: $("onSend").checked,
+          applyInReplies: $("replies").checked,
           showWhileTyping: $("typing").checked
         };
         $("save").disabled = true;

@@ -16,7 +16,7 @@
  * Runs entirely inside Outlook. No mail content is sent anywhere.
  */
 
-var CODE_VERSION = "1.10";
+var CODE_VERSION = "1.11";
 
 // ---------------------------------------------------------------- settings
 // Defaults. Values saved from the "Hebrew font: settings" panel (roaming settings,
@@ -25,6 +25,7 @@ var CONFIG = {
   hebrewFont: "Calibri",               // font for Hebrew runs
   hebrewFallback: "Arial, sans-serif", // used by recipients who don't have hebrewFont
   hebrewSizePt: null,                  // e.g. 12 to also force the size; null = keep current size
+  applyInReplies: false,               // true = also change your own text in replies (test, off by default)
   applyOnSend: true,                   // false = disable the automatic run on Send
   showWhileTyping: true,               // add the Hebrew font as fallback in the email's font list when a draft opens
   notificationIcon: "Icon.16"          // resid from the manifest
@@ -66,6 +67,7 @@ function loadSettings() {
     var size = Number(saved.hebrewSizePt);
     CONFIG.hebrewSizePt = size >= 6 && size <= 72 ? size : null;
     if (typeof saved.applyOnSend === "boolean") CONFIG.applyOnSend = saved.applyOnSend;
+    if (typeof saved.applyInReplies === "boolean") CONFIG.applyInReplies = saved.applyInReplies;
     if (typeof saved.showWhileTyping === "boolean") CONFIG.showWhileTyping = saved.showWhileTyping;
   } catch (e) { /* keep defaults */ }
 }
@@ -324,7 +326,61 @@ function ifNewMail(item, yes, no) {
 function processWholeBody(done) {
   loadSettings();
   var item = Office.context.mailbox.item;
-  ifNewMail(item, function () { rewriteNewMail(item, done); }, function () { done("reply", 0); });
+  ifNewMail(item, function () { rewriteNewMail(item, done); }, function () {
+    if (!CONFIG.applyInReplies || !item.getComposeTypeAsync) return done("reply", 0);
+    item.getComposeTypeAsync(function (c) {
+      var type = ok(c) && c.value && c.value.composeType;
+      if (type === "reply" || type === "replyAll") rewriteReply(item, done); else done("reply", 0);
+    });
+  });
+}
+
+function visibleText(html) {
+  return html.replace(/<(head|style|script|title)\b[\s\S]*?<\/\1>/gi, "").replace(/<!--[\s\S]*?-->/g, "")
+             .replace(/<[^>]*>/g, "").replace(/&nbsp;|&#160;|&#xa0;|\s|\u00A0|\u200B/gi, "");
+}
+// The earlier messages are still there: marker present and at least 95% of their visible text.
+function historyIntact(before, after) {
+  var a = visibleText(tailAfterMarker(before)), b = visibleText(tailAfterMarker(after));
+  return a.length > 0 && b.length >= a.length * 0.95;
+}
+
+// v1.11 (opt-in): read the WHOLE email, change only the text above the history marker, and write the
+// whole email back. Leaves the reply alone if the history can't be found. Afterwards it reads the email
+// again; if history is missing it restores the original, and reports "history" if even that failed.
+function rewriteReply(item, done) {
+  var html = Office.CoercionType.Html;
+  var full = function (o) {
+    if (Office.MailboxEnums && Office.MailboxEnums.BodyMode) o.bodyMode = Office.MailboxEnums.BodyMode.FullBody;
+    return o;
+  };
+  item.body.getTypeAsync(function (t) {
+    if (!ok(t)) return done(t.error.message, 0);
+    if (t.value !== html) return done("plain", 0);
+    item.body.getAsync(html, full({}), function (g) {
+      if (!ok(g)) return done(g.error.message, 0);
+      var original = g.value, tail = tailAfterMarker(original);
+      if (!visibleText(tail)) return done("nohistory", 0);
+      if (hasBlockingImage(original)) return done("images", 0);
+      var out;
+      try {
+        var r = transformHtml(original, true), fb = addHebrewFallback(r.html, true);
+        out = { html: fb.html, changed: r.changed + fb.changed };
+      } catch (e) { return done(String(e), 0); }
+      if (!out.changed) return done(null, 0);
+      if (tailAfterMarker(out.html) !== tail) return done("nohistory", 0);   // history must be identical
+      item.body.setAsync(out.html, full({ coercionType: html }), function (w) {
+        item.body.getAsync(html, full({}), function (v) {
+          if (ok(v) && historyIntact(original, v.value)) return done(ok(w) ? null : w.error.message, ok(w) ? out.changed : 0);
+          item.body.setAsync(original, full({ coercionType: html }), function () {
+            item.body.getAsync(html, full({}), function (z) {
+              done(ok(z) && historyIntact(original, z.value) ? "restored" : "history", 0);
+            });
+          });
+        });
+      });
+    });
+  });
 }
 
 function rewriteNewMail(item, done) {
@@ -390,6 +446,9 @@ function fixMyText(event) {
   processWholeBody(function (err, n) {
     if (err === "plain") notify("This message is in plain text. Switch it to HTML first.", true);
     else if (err === "reply") notify("Not available in replies and forwards, to protect the message history. Select your Hebrew text and use \"Selection\" instead.", true);
+    else if (err === "nohistory") notify("Skipped: the earlier messages couldn't be found in this reply, so nothing was changed.", true);
+    else if (err === "restored") notify("Outlook dropped the message history, so your original reply was put back. Nothing was changed.", true);
+    else if (err === "history") notify("The message history may be missing from this reply. Don't send it: discard this draft and reply again.", true);
     else if (err === "images") notify("Skipped: this email has pictures stored inside it (e.g. a signature logo or pictures in the thread), and rewriting it could remove them. Use \"Selection\" on the Hebrew text instead.", true);
     else if (err) notify("Could not update the message: " + err, true);
     else if (!n) notify("Nothing to change - no Hebrew in your text, or it already uses " + CONFIG.hebrewFont + ".");
@@ -403,7 +462,8 @@ function onMessageSendHandler(event) {
   loadSettings();
   if (!CONFIG.applyOnSend) return event.completed({ allowEvent: true });
   try {
-    processWholeBody(function () {
+    processWholeBody(function (err) {
+      if (err === "history") return event.completed({ allowEvent: false, errorMessage: "The earlier messages may be missing from this reply. Don't send it: discard this draft, reply again, and turn off \"Also apply in my replies\" in Hebrew font: settings." });
       event.completed({ allowEvent: true });
     });
   } catch (e) {
@@ -490,5 +550,5 @@ if (typeof window !== "undefined") {
   window.onNewComposeHandler = onNewComposeHandler;
 }
 if (typeof module !== "undefined" && module.exports) {
-  module.exports = { imageInfo: imageInfo, hasBlockingImage: hasBlockingImage, diagnoseHtml: diagnoseHtml, splitSignature: splitSignature, tailAfterMarker: tailAfterMarker, CODE_VERSION: CODE_VERSION, hasImage: hasImage, isEssentiallyEmpty: isEssentiallyEmpty, transformHtml: transformHtml, addHebrewFallback: addHebrewFallback, CONFIG: CONFIG, loadSettings: loadSettings, cleanFontName: cleanFontName, cleanFontList: cleanFontList };
+  module.exports = { historyIntact: historyIntact, imageInfo: imageInfo, hasBlockingImage: hasBlockingImage, diagnoseHtml: diagnoseHtml, splitSignature: splitSignature, tailAfterMarker: tailAfterMarker, CODE_VERSION: CODE_VERSION, hasImage: hasImage, isEssentiallyEmpty: isEssentiallyEmpty, transformHtml: transformHtml, addHebrewFallback: addHebrewFallback, CONFIG: CONFIG, loadSettings: loadSettings, cleanFontName: cleanFontName, cleanFontList: cleanFontList };
 }

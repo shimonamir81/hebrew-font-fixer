@@ -1,4 +1,4 @@
-# Hebrew Font Fixer - Outlook add-in (code v1.10, manifest 1.3.0.0)
+# Hebrew Font Fixer - Outlook add-in (code v1.11, manifest 1.3.0.0)
 
 Brings back classic Outlook's separate font for Hebrew text in new Outlook and Outlook on the web.
 
@@ -6,7 +6,7 @@ Brings back classic Outlook's separate font for Hebrew text in new Outlook and O
 |---|---|
 | **Picture safety (v1.4, v1.7)** | An email with pictures stored inside it (inline cid: attachments) is never rewritten, since a rewrite can break them. Pictures linked from a web address don't block it (v1.7). The settings pane has a "Check this email" button that shows which kind each picture is. Replies and forwards are not touched when they open.  |
 | **Automatically when a draft opens** | Adds the Hebrew font as a fallback right after your English font in the draft's font list, so Hebrew shows in it while you type (when the English font has no Hebrew letters, e.g. Aptos) |
-| **Automatically on Send** | New emails only (v1.10). Replies and forwards are never rewritten, because new Outlook dropped their message history. |
+| **Automatically on Send** | New emails only (v1.10). Replies and forwards are never rewritten, because new Outlook dropped their message history. v1.11 adds an off-by-default test switch for replies: it rewrites the whole email with the history unchanged, checks it afterwards, and restores the original if history is missing. |
 | Button **Hebrew font: selection** | Same, for the selected text only (use it to preview before sending) |
 | Button **Hebrew font: my text** | Same as on Send, but on demand |
 | Button **Hebrew font: settings** | Choose the Hebrew font, backup fonts, size and the on-Send switch, with a live preview |
