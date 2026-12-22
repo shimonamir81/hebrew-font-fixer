@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Send Font settings</title>
+<script src="https://appsforoffice.microsoft.com/lib/1/hosted/office.js"></script>
+<script src="send.js"></script>
+<style>
+body{font:14px/1.45 "Segoe UI",system-ui,sans-serif;margin:16px;color:#242424;background:#fff}
+h1{font-size:18px;margin:0 0 4px}p{margin:0 0 14px;color:#555}
+label{display:block;font-weight:600;margin:14px 0 4px}
+select,input[type=text]{width:100%;box-sizing:border-box;padding:7px;font:inherit;border:1px solid #8a8a8a;border-radius:4px;background:#fff;color:#242424}
+.row{display:flex;gap:8px;align-items:flex-start;margin-top:14px}.row label{margin:0;font-weight:400}
+.hint{font-size:12px;color:#616161;margin-top:4px}
+#preview{border:1px dashed #b5b5b5;border-radius:4px;padding:10px;font-size:15px}
+button{margin-top:16px;padding:8px 18px;font:inherit;background:#0f6cbd;color:#fff;border:0;border-radius:4px;cursor:pointer}
+button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid #0f6cbd;outline-offset:2px}
+#last{background:#f5f5f5;border-radius:4px;padding:10px;margin-top:4px}
+</style></head><body>
+<h1>Send Font</h1>
+<p>Write in any font. When you click Send, your own text is changed to the font below. Earlier messages and your signature stay as they are.</p>
+<label for="font">Font recipients see</label>
+<select id="font"><option>Calibri</option><option>Arial</option><option>Segoe UI</option><option>Tahoma</option><option>Times New Roman</option><option value="*">Other (type a name)...</option></select>
+<input type="text" id="other" placeholder="Font name" aria-label="Other font name" style="margin-top:6px;display:none">
+<div class="hint">Choose a font that recipients have and that includes Hebrew. Everything in this list does on current Windows PCs.</div>
+<label>Preview</label>
+<div id="preview" dir="auto">שלום לכולם, הדוח מצורף. The report is attached.</div>
+<div class="row"><input type="checkbox" id="on"><label for="on">Change the font when I click Send</label></div>
+<button id="save">Save</button> <span id="status" role="status"></span>
+<label>Last email sent</label>
+<div id="last">Nothing yet.</div>
+<div class="hint" id="ver" style="margin-top:14px"></div>
+<script>
+(function () {
+  var $ = function (id) { return document.getElementById(id); };
+  var TEXT = {
+    changed: "Font changed to {font}. Text, earlier messages and pictures were checked.",
+    same: "Nothing needed changing.",
+    plain: "Not changed: plain-text email.",
+    nomarker: "Not changed: couldn't tell your text from the earlier messages.",
+    uploading: "Not changed: a picture was still uploading.",
+    skipped: "Not changed: Outlook damaged this conversation before, so it is left alone.",
+    readfail: "Not changed: Outlook didn't let the add-in read the email.",
+    damaged: "Stopped before sending: Outlook damaged the {wrong}."
+  };
+  function name() { return cleanFont($("font").value === "*" ? $("other").value : $("font").value); }
+  function refresh() {
+    $("other").style.display = $("font").value === "*" ? "" : "none";
+    $("preview").style.fontFamily = "'" + (name() || "Calibri") + "', Arial, sans-serif";
+  }
+  Office.onReady(function () {
+    loadConfig();
+    var listed = [].some.call($("font").options, function (o) { return o.value === CONFIG.font; });
+    $("font").value = listed ? CONFIG.font : "*";
+    if (!listed) $("other").value = CONFIG.font;
+    $("on").checked = CONFIG.enabled;
+    $("ver").textContent = "Version " + VERSION;
+    var l = CONFIG.last;
+    if (l && TEXT[l.code]) {
+      var i = l.info || {};
+      $("last").textContent = new Date(l.at).toLocaleString() + " - " + TEXT[l.code].replace("{font}", l.font).replace("{wrong}", i.wrong || "email") +
+        (i.pictures !== undefined ? " [" + (i.type || "?") + ", " + i.pictures + " picture(s), history " + (i.history ? "found" : "not found") + (i.ms ? ", " + (i.ms / 1000).toFixed(1) + " s" : "") + "]" : "");
+    }
+    refresh();
+    $("font").addEventListener("change", refresh); $("other").addEventListener("input", refresh);
+    $("save").addEventListener("click", function () {
+      if (!name()) { $("status").textContent = "Type a font name first."; return; }
+      CONFIG.font = name(); CONFIG.enabled = $("on").checked;
+      storeConfig(function (r) { $("status").textContent = r && r.status === Office.AsyncResultStatus.Succeeded ? "Saved." : "Could not save. Try again."; });
+    });
+  });
+})();
+</script></body></html>
